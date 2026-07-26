@@ -1,0 +1,15 @@
+[package]
+name = "graphcalc-gui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+eframe.workspace = true
+egui_plot.workspace = true
+graphcalc-ast.workspace = true
+graphcalc-cas.workspace = true
+graphcalc-evaluator.workspace = true
+graphcalc-graph.workspace = true
+graphcalc-geometry.workspace = true
+graphcalc-parser.workspace = true

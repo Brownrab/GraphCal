@@ -1,0 +1,468 @@
+//! Graph-oriented numerical utilities.
+//!
+//! This crate samples expression trees through the evaluator and returns plain
+//! data. It does not depend on egui or any renderer.
+
+use graphcalc_ast::Expr;
+use graphcalc_evaluator::{EvalContext, EvalError};
+
+const DEFAULT_SAMPLES: usize = 1200;
+const ROOT_SCAN_SAMPLES: usize = 768;
+const ROOT_BISECTION_STEPS: usize = 64;
+
+/// Rectangular graph viewport.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GraphViewport {
+    /// Minimum visible x value.
+    pub x_min: f64,
+    /// Maximum visible x value.
+    pub x_max: f64,
+    /// Minimum visible y value.
+    pub y_min: f64,
+    /// Maximum visible y value.
+    pub y_max: f64,
+    /// Number of horizontal samples.
+    pub samples: usize,
+}
+
+impl Default for GraphViewport {
+    fn default() -> Self {
+        Self {
+            x_min: -10.0,
+            x_max: 10.0,
+            y_min: -10.0,
+            y_max: 10.0,
+            samples: DEFAULT_SAMPLES,
+        }
+    }
+}
+
+impl GraphViewport {
+    /// Creates a viewport with validated sample count.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use graphcalc_graph::GraphViewport;
+    ///
+    /// let viewport = GraphViewport::new(-1.0, 1.0, -2.0, 2.0, 0);
+    /// assert!(viewport.samples >= 2);
+    /// ```
+    #[must_use]
+    pub fn new(x_min: f64, x_max: f64, y_min: f64, y_max: f64, samples: usize) -> Self {
+        Self {
+            x_min,
+            x_max,
+            y_min,
+            y_max,
+            samples: samples.max(2),
+        }
+        .normalized()
+    }
+
+    /// Returns a viewport with ordered bounds and a minimum sample count.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use graphcalc_graph::GraphViewport;
+    ///
+    /// let viewport = GraphViewport::new(5.0, -5.0, 1.0, -1.0, 20);
+    /// assert_eq!((viewport.x_min, viewport.x_max), (-5.0, 5.0));
+    /// ```
+    #[must_use]
+    pub fn normalized(mut self) -> Self {
+        if self.x_min > self.x_max {
+            std::mem::swap(&mut self.x_min, &mut self.x_max);
+        }
+        if self.y_min > self.y_max {
+            std::mem::swap(&mut self.y_min, &mut self.y_max);
+        }
+        if (self.x_max - self.x_min).abs() < f64::EPSILON {
+            self.x_min -= 1.0;
+            self.x_max += 1.0;
+        }
+        if (self.y_max - self.y_min).abs() < f64::EPSILON {
+            self.y_min -= 1.0;
+            self.y_max += 1.0;
+        }
+        self.samples = self.samples.max(2);
+        self
+    }
+}
+
+/// A sampled graph broken into continuous polyline segments.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GraphSeries {
+    /// Continuous `[x, y]` line segments.
+    pub segments: Vec<Vec<[f64; 2]>>,
+    /// Number of points skipped because evaluation failed or looked discontinuous.
+    pub skipped_points: usize,
+}
+
+impl GraphSeries {
+    /// Returns true if no drawable segment contains at least two points.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use graphcalc_graph::GraphSeries;
+    ///
+    /// let series = GraphSeries { segments: Vec::new(), skipped_points: 0 };
+    /// assert!(series.is_empty());
+    /// ```
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.segments.iter().all(|segment| segment.len() < 2)
+    }
+}
+
+/// Approximate x-axis root.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RootEstimate {
+    /// Root x coordinate.
+    pub x: f64,
+    /// Residual y value at the estimate.
+    pub y: f64,
+}
+
+/// Samples `expr` as a Cartesian function of `variable`.
+///
+/// # Examples
+///
+/// ```
+/// use graphcalc_ast::Expr;
+/// use graphcalc_evaluator::EvalContext;
+/// use graphcalc_graph::{GraphViewport, sample_cartesian};
+///
+/// let series = sample_cartesian(
+///     &Expr::Variable("x".to_owned()),
+///     &EvalContext::new(),
+///     &GraphViewport::default(),
+///     "x",
+/// );
+/// assert!(!series.is_empty());
+/// ```
+#[must_use]
+pub fn sample_cartesian(
+    expr: &Expr,
+    context: &EvalContext,
+    viewport: &GraphViewport,
+    variable: &str,
+) -> GraphSeries {
+    let viewport = viewport.normalized();
+    sample_values(&viewport, |x| evaluate_at(expr, context, variable, x))
+}
+
+/// Estimates the derivative of `expr` at `x` using a central difference.
+///
+/// # Errors
+///
+/// Returns an evaluator error if either nearby point cannot be evaluated.
+///
+/// # Examples
+///
+/// ```
+/// use graphcalc_ast::{BinaryOp, Expr};
+/// use graphcalc_evaluator::EvalContext;
+/// use graphcalc_graph::derivative_at;
+///
+/// let expr = Expr::Binary {
+///     op: BinaryOp::Pow,
+///     lhs: Expr::Variable("x".to_owned()).boxed(),
+///     rhs: Expr::Number(2.0).boxed(),
+/// };
+/// let slope = derivative_at(&expr, &EvalContext::new(), "x", 3.0, 1e-5).unwrap();
+/// assert!((slope - 6.0).abs() < 1e-4);
+/// ```
+pub fn derivative_at(
+    expr: &Expr,
+    context: &EvalContext,
+    variable: &str,
+    x: f64,
+    step: f64,
+) -> Result<f64, EvalError> {
+    let h = step.abs().max(1e-8);
+    let left = evaluate_at_result(expr, context, variable, x - h)?;
+    let right = evaluate_at_result(expr, context, variable, x + h)?;
+    Ok((right - left) / (2.0 * h))
+}
+
+/// Samples a numerical derivative curve for `expr`.
+///
+/// # Examples
+///
+/// ```
+/// use graphcalc_ast::Expr;
+/// use graphcalc_evaluator::EvalContext;
+/// use graphcalc_graph::{GraphViewport, sample_derivative};
+///
+/// let series = sample_derivative(
+///     &Expr::Variable("x".to_owned()),
+///     &EvalContext::new(),
+///     &GraphViewport::default(),
+///     "x",
+/// );
+/// assert!(!series.is_empty());
+/// ```
+#[must_use]
+pub fn sample_derivative(
+    expr: &Expr,
+    context: &EvalContext,
+    viewport: &GraphViewport,
+    variable: &str,
+) -> GraphSeries {
+    let viewport = viewport.normalized();
+    let step = ((viewport.x_max - viewport.x_min) / viewport.samples as f64)
+        .abs()
+        .max(1e-5);
+    sample_values(&viewport, |x| {
+        derivative_at(expr, context, variable, x, step).ok()
+    })
+}
+
+/// Approximates a definite integral using the trapezoid rule.
+///
+/// # Errors
+///
+/// Returns an evaluator error if a sampled point cannot be evaluated.
+///
+/// # Examples
+///
+/// ```
+/// use graphcalc_ast::Expr;
+/// use graphcalc_evaluator::EvalContext;
+/// use graphcalc_graph::integrate_trapezoid;
+///
+/// let value = integrate_trapezoid(
+///     &Expr::Variable("x".to_owned()),
+///     &EvalContext::new(),
+///     "x",
+///     0.0,
+///     1.0,
+///     100,
+/// ).unwrap();
+/// assert!((value - 0.5).abs() < 1e-12);
+/// ```
+pub fn integrate_trapezoid(
+    expr: &Expr,
+    context: &EvalContext,
+    variable: &str,
+    start: f64,
+    end: f64,
+    slices: usize,
+) -> Result<f64, EvalError> {
+    let slices = slices.max(1);
+    let width = (end - start) / slices as f64;
+    let mut sum = 0.0;
+
+    for index in 0..=slices {
+        let x = start + index as f64 * width;
+        let weight = if index == 0 || index == slices {
+            0.5
+        } else {
+            1.0
+        };
+        sum += weight * evaluate_at_result(expr, context, variable, x)?;
+    }
+
+    Ok(sum * width)
+}
+
+/// Finds approximate roots in the viewport using sign-change scanning and bisection.
+///
+/// # Examples
+///
+/// ```
+/// use graphcalc_ast::Expr;
+/// use graphcalc_evaluator::EvalContext;
+/// use graphcalc_graph::{find_roots, GraphViewport};
+///
+/// let roots = find_roots(
+///     &Expr::Variable("x".to_owned()),
+///     &EvalContext::new(),
+///     &GraphViewport::default(),
+///     "x",
+/// );
+/// assert!(roots.iter().any(|root| root.x.abs() < 1e-8));
+/// ```
+#[must_use]
+pub fn find_roots(
+    expr: &Expr,
+    context: &EvalContext,
+    viewport: &GraphViewport,
+    variable: &str,
+) -> Vec<RootEstimate> {
+    let viewport = viewport.normalized();
+    let samples = ROOT_SCAN_SAMPLES.max(2);
+    let step = (viewport.x_max - viewport.x_min) / (samples - 1) as f64;
+    let mut roots = Vec::new();
+    let mut previous: Option<(f64, f64)> = None;
+
+    for index in 0..samples {
+        let x = viewport.x_min + index as f64 * step;
+        let y = evaluate_at(expr, context, variable, x);
+        let Some(y) = y else {
+            previous = None;
+            continue;
+        };
+
+        if y.abs() <= 1e-9 {
+            push_root(&mut roots, RootEstimate { x, y });
+        }
+
+        if let Some((prev_x, prev_y)) = previous
+            && prev_y.signum() != y.signum()
+            && let Some(root) = bisect_root(expr, context, variable, prev_x, x)
+        {
+            push_root(&mut roots, root);
+        }
+
+        previous = Some((x, y));
+    }
+
+    roots
+}
+
+fn sample_values(
+    viewport: &GraphViewport,
+    mut evaluate: impl FnMut(f64) -> Option<f64>,
+) -> GraphSeries {
+    let step = (viewport.x_max - viewport.x_min) / (viewport.samples - 1) as f64;
+    let y_range = (viewport.y_max - viewport.y_min).abs().max(1.0);
+    let jump_limit = y_range * 8.0;
+    let y_floor = viewport.y_min - y_range * 4.0;
+    let y_ceiling = viewport.y_max + y_range * 4.0;
+
+    let mut segments = Vec::new();
+    let mut current = Vec::new();
+    let mut skipped_points = 0usize;
+    let mut previous_y: Option<f64> = None;
+
+    for index in 0..viewport.samples {
+        let x = viewport.x_min + index as f64 * step;
+        let Some(y) = evaluate(x) else {
+            skipped_points += 1;
+            finish_segment(&mut segments, &mut current);
+            previous_y = None;
+            continue;
+        };
+
+        let discontinuous = previous_y.is_some_and(|previous| (y - previous).abs() > jump_limit);
+        let visible_enough = (y_floor..=y_ceiling).contains(&y);
+        if discontinuous || !visible_enough {
+            skipped_points += 1;
+            finish_segment(&mut segments, &mut current);
+            previous_y = None;
+            continue;
+        }
+
+        current.push([x, y]);
+        previous_y = Some(y);
+    }
+
+    finish_segment(&mut segments, &mut current);
+    GraphSeries {
+        segments,
+        skipped_points,
+    }
+}
+
+fn evaluate_at(expr: &Expr, context: &EvalContext, variable: &str, x: f64) -> Option<f64> {
+    evaluate_at_result(expr, context, variable, x).ok()
+}
+
+fn evaluate_at_result(
+    expr: &Expr,
+    context: &EvalContext,
+    variable: &str,
+    x: f64,
+) -> Result<f64, EvalError> {
+    let mut local = context.clone();
+    local.set_variable(variable, x)?;
+    local.evaluate_numeric(expr)
+}
+
+fn finish_segment(segments: &mut Vec<Vec<[f64; 2]>>, current: &mut Vec<[f64; 2]>) {
+    if current.len() >= 2 {
+        segments.push(std::mem::take(current));
+    } else {
+        current.clear();
+    }
+}
+
+fn bisect_root(
+    expr: &Expr,
+    context: &EvalContext,
+    variable: &str,
+    mut left_x: f64,
+    mut right_x: f64,
+) -> Option<RootEstimate> {
+    let mut left_y = evaluate_at(expr, context, variable, left_x)?;
+    let right_y = evaluate_at(expr, context, variable, right_x)?;
+    if left_y.signum() == right_y.signum() {
+        return None;
+    }
+
+    let mut mid_x = left_x;
+    let mut mid_y = left_y;
+    for _ in 0..ROOT_BISECTION_STEPS {
+        mid_x = (left_x + right_x) * 0.5;
+        mid_y = evaluate_at(expr, context, variable, mid_x)?;
+        if mid_y.abs() <= 1e-12 {
+            break;
+        }
+        if left_y.signum() == mid_y.signum() {
+            left_x = mid_x;
+            left_y = mid_y;
+        } else {
+            right_x = mid_x;
+        }
+    }
+
+    Some(RootEstimate { x: mid_x, y: mid_y })
+}
+
+fn push_root(roots: &mut Vec<RootEstimate>, root: RootEstimate) {
+    if roots
+        .last()
+        .is_some_and(|previous| (previous.x - root.x).abs() < 1e-6)
+    {
+        return;
+    }
+    roots.push(root);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use graphcalc_parser::parse_expression;
+
+    #[test]
+    fn breaks_discontinuity_at_asymptote() {
+        let expr = parse_expression("1/x").unwrap();
+        let series = sample_cartesian(
+            &expr,
+            &EvalContext::new(),
+            &GraphViewport::new(-1.0, 1.0, -10.0, 10.0, 200),
+            "x",
+        );
+
+        assert!(series.segments.len() >= 2);
+        assert!(series.skipped_points > 0);
+    }
+
+    #[test]
+    fn finds_polynomial_roots() {
+        let expr = parse_expression("x^2-1").unwrap();
+        let roots = find_roots(
+            &expr,
+            &EvalContext::new(),
+            &GraphViewport::new(-2.0, 2.0, -2.0, 2.0, 400),
+            "x",
+        );
+
+        assert!(roots.iter().any(|root| (root.x + 1.0).abs() < 1e-6));
+        assert!(roots.iter().any(|root| (root.x - 1.0).abs() < 1e-6));
+    }
+}

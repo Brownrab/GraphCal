@@ -1,0 +1,32 @@
+[workspace]
+members = [
+    "crates/ast",
+    "crates/lexer",
+    "crates/parser",
+    "crates/evaluator",
+    "crates/cas",
+    "crates/graph",
+    "crates/geometry",
+    "crates/cli",
+    "crates/gui",
+]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+eframe = "0.35.0"
+egui_plot = "0.36.0"
+serde = { version = "1.0.228", features = ["derive"] }
+thiserror = "2.0.18"
+
+graphcalc-ast = { path = "crates/ast" }
+graphcalc-lexer = { path = "crates/lexer" }
+graphcalc-parser = { path = "crates/parser" }
+graphcalc-evaluator = { path = "crates/evaluator" }
+graphcalc-cas = { path = "crates/cas" }
+graphcalc-graph = { path = "crates/graph" }
+graphcalc-geometry = { path = "crates/geometry" }

@@ -1,0 +1,113 @@
+//! Symbolic mathematics for GraphCalc.
+//!
+//! This crate intentionally does not depend on the numerical evaluator. CAS
+//! operations work on symbolic expression trees and return symbolic expression
+//! trees, keeping exact manipulation separate from numeric execution.
+
+mod calculus;
+mod expr;
+mod polynomial;
+mod simplify;
+
+pub use calculus::{MAX_TAYLOR_ORDER, differentiate, integrate_basic, limit, taylor_series};
+pub use expr::{CasError, SymbolicExpr};
+pub use polynomial::{Polynomial, collect_polynomial, factor_polynomial, solve_polynomial_zero};
+pub use simplify::{expand, simplify, substitute};
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use graphcalc_parser::parse_expression;
+
+    use super::*;
+
+    fn sym(source: &str) -> SymbolicExpr {
+        let parsed = parse_expression(source).unwrap();
+        SymbolicExpr::try_from(&parsed).unwrap()
+    }
+
+    #[test]
+    fn simplifies_common_identities() {
+        assert_eq!(simplify(&sym("x + 0")).to_string(), "x");
+        assert_eq!(simplify(&sym("x * 1")).to_string(), "x");
+        assert_eq!(simplify(&sym("x - x")).to_string(), "0");
+        assert_eq!(simplify(&sym("sin(0) + cos(0)")).to_string(), "1");
+    }
+
+    #[test]
+    fn expands_distribution() {
+        assert_eq!(expand(&sym("(x + 1)(x - 1)")).to_string(), "x^2 - 1");
+    }
+
+    #[test]
+    fn substitutes_symbols() {
+        let mut substitutions = HashMap::new();
+        substitutions.insert("x".to_owned(), SymbolicExpr::number(3.0));
+
+        assert_eq!(
+            substitute(&sym("x^2 + y"), &substitutions).to_string(),
+            "9 + y"
+        );
+    }
+
+    #[test]
+    fn differentiates_elementary_expressions() {
+        assert_eq!(
+            differentiate(&sym("x^3 + sin(x)"), "x")
+                .unwrap()
+                .to_string(),
+            "3*x^2 + cos(x)"
+        );
+    }
+
+    #[test]
+    fn integrates_basic_expressions() {
+        assert_eq!(
+            integrate_basic(&sym("3*x^2 + cos(x)"), "x")
+                .unwrap()
+                .to_string(),
+            "x^3 + sin(x)"
+        );
+    }
+
+    #[test]
+    fn solves_quadratics() {
+        let roots = solve_polynomial_zero(&sym("x^2 - 5*x + 6"), "x").unwrap();
+
+        assert_eq!(roots, vec![2.0, 3.0]);
+    }
+
+    #[test]
+    fn collects_polynomial_terms() {
+        assert_eq!(
+            collect_polynomial(&sym("x + x^2 + 2*x"), "x")
+                .unwrap()
+                .to_string(),
+            "x^2 + 3*x"
+        );
+    }
+
+    #[test]
+    fn builds_taylor_series() {
+        assert_eq!(
+            taylor_series(&sym("exp(x)"), "x", 0.0, 3)
+                .unwrap()
+                .to_string(),
+            "1 + x + 0.5*x^2 + 0.166666666667*x^3"
+        );
+    }
+
+    #[test]
+    fn rejects_excessive_taylor_order() {
+        let order = MAX_TAYLOR_ORDER + 1;
+        let error = taylor_series(&sym("exp(x)"), "x", 0.0, order).unwrap_err();
+
+        assert_eq!(
+            error,
+            CasError::UnsupportedOperation(format!(
+                "Taylor series order above {MAX_TAYLOR_ORDER} is not supported"
+            ))
+        );
+    }
+}

@@ -1,0 +1,12 @@
+[package]
+name = "graphcalc-graph"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+graphcalc-ast.workspace = true
+graphcalc-evaluator.workspace = true
+
+[dev-dependencies]
+graphcalc-parser.workspace = true

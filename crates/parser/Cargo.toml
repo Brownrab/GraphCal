@@ -1,0 +1,10 @@
+[package]
+name = "graphcalc-parser"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+graphcalc-ast.workspace = true
+graphcalc-lexer.workspace = true
+thiserror.workspace = true
