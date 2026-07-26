@@ -9,28 +9,16 @@ use std::collections::HashMap;
 use std::fmt;
 
 use graphcalc_ast::{AssignmentTarget, BinaryOp, Expr, UnaryOp};
+pub use graphcalc_core::AngleMode;
+pub use graphcalc_numerics::Number;
+use graphcalc_numerics::{
+    NumericError, constant_value, ensure_non_negative, ensure_positive,
+    format_number as format_numeric_number, gcd_i64, inverse_trig, is_reserved_constant, lcm_i64,
+    trig, unary_real,
+};
 use thiserror::Error;
 
-const INTEGER_EPSILON: f64 = 1e-10;
-const MAX_FACTORIAL: u64 = 170;
 const MAX_RECURSION_DEPTH: usize = 64;
-
-/// Calculator angle mode for trigonometric functions.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AngleMode {
-    /// Radians.
-    Radian,
-    /// Degrees.
-    Degree,
-    /// Gradians.
-    Gradian,
-}
-
-impl Default for AngleMode {
-    fn default() -> Self {
-        Self::Radian
-    }
-}
 
 /// A user-defined function stored in an evaluation context.
 #[derive(Debug, Clone, PartialEq)]
@@ -45,7 +33,7 @@ pub struct UserFunction {
 #[derive(Debug, Clone, PartialEq)]
 pub enum EvalOutput {
     /// A numeric result.
-    Value(f64),
+    Value(Number),
     /// A user-defined function was installed in the context.
     FunctionDefined {
         /// Function name.
@@ -61,12 +49,26 @@ impl EvalOutput {
     /// # Examples
     ///
     /// ```
-    /// use graphcalc_evaluator::EvalOutput;
+    /// use graphcalc_evaluator::{EvalOutput, Number};
     ///
-    /// assert_eq!(EvalOutput::Value(3.0).value(), Some(3.0));
+    /// assert_eq!(EvalOutput::Value(Number::Integer(3)).value(), Some(3.0));
     /// ```
     #[must_use]
     pub fn value(&self) -> Option<f64> {
+        self.number_value().map(Number::to_f64)
+    }
+
+    /// Returns the numeric value without converting it to `f64`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use graphcalc_evaluator::{EvalOutput, Number};
+    ///
+    /// assert_eq!(EvalOutput::Value(Number::Integer(3)).number_value(), Some(Number::Integer(3)));
+    /// ```
+    #[must_use]
+    pub fn number_value(&self) -> Option<Number> {
         match self {
             Self::Value(value) => Some(*value),
             Self::FunctionDefined { .. } => None,
@@ -77,7 +79,7 @@ impl EvalOutput {
 impl fmt::Display for EvalOutput {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Value(value) => formatter.write_str(&format_number(*value)),
+            Self::Value(value) => formatter.write_str(&format_numeric_number(*value)),
             Self::FunctionDefined { name, arity } => write!(formatter, "defined {name}/{arity}"),
         }
     }
@@ -102,18 +104,9 @@ pub enum EvalError {
         /// Received argument count.
         found: usize,
     },
-    /// Division or remainder by zero.
-    #[error("division by zero")]
-    DivisionByZero,
-    /// A value is outside the supported real-valued domain.
-    #[error("domain error: {0}")]
-    DomainError(String),
-    /// Factorial input is invalid.
-    #[error("factorial requires an integer from 0 to {MAX_FACTORIAL}, found {0}")]
-    InvalidFactorial(f64),
-    /// A numeric operation overflowed to infinity or NaN.
-    #[error("non-finite numeric result in {0}")]
-    NonFiniteResult(String),
+    /// Numeric operation error.
+    #[error(transparent)]
+    Numeric(#[from] NumericError),
     /// Assignment cannot be used where a numeric value is required.
     #[error("assignment does not produce a reusable numeric expression")]
     AssignmentNotNumeric,
@@ -129,7 +122,7 @@ pub enum EvalError {
 #[derive(Debug, Clone)]
 pub struct EvalContext {
     angle_mode: AngleMode,
-    variables: HashMap<String, f64>,
+    variables: HashMap<String, Number>,
     functions: HashMap<String, UserFunction>,
     rng_state: u64,
 }
@@ -137,7 +130,7 @@ pub struct EvalContext {
 impl Default for EvalContext {
     fn default() -> Self {
         let mut variables = HashMap::new();
-        variables.insert("Ans".to_owned(), 0.0);
+        variables.insert("Ans".to_owned(), Number::Integer(0));
         Self {
             angle_mode: AngleMode::default(),
             variables,
@@ -197,13 +190,13 @@ impl EvalContext {
     /// # Examples
     ///
     /// ```
-    /// use graphcalc_evaluator::EvalContext;
+    /// use graphcalc_evaluator::{EvalContext, Number};
     ///
     /// let context = EvalContext::new();
-    /// assert_eq!(context.variables().get("Ans"), Some(&0.0));
+    /// assert_eq!(context.variables().get("Ans"), Some(&Number::Integer(0)));
     /// ```
     #[must_use]
-    pub fn variables(&self) -> &HashMap<String, f64> {
+    pub fn variables(&self) -> &HashMap<String, Number> {
         &self.variables
     }
 
@@ -230,18 +223,40 @@ impl EvalContext {
     /// # Examples
     ///
     /// ```
-    /// use graphcalc_evaluator::EvalContext;
+    /// use graphcalc_evaluator::{EvalContext, Number};
     ///
     /// let mut context = EvalContext::new();
     /// context.set_variable("x", 2.0).unwrap();
-    /// assert_eq!(context.variables().get("x"), Some(&2.0));
+    /// assert_eq!(context.variables().get("x"), Some(&Number::Integer(2)));
     /// ```
     pub fn set_variable(&mut self, name: impl Into<String>, value: f64) -> Result<(), EvalError> {
+        self.set_numeric_variable(name, Number::from_f64(value)?)
+    }
+
+    /// Assigns a numeric value in the context without forcing it through `f64`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when `name` is a reserved mathematical constant.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use graphcalc_evaluator::{EvalContext, Number};
+    ///
+    /// let mut context = EvalContext::new();
+    /// context.set_numeric_variable("n", Number::Integer(2)).unwrap();
+    /// assert_eq!(context.variables().get("n"), Some(&Number::Integer(2)));
+    /// ```
+    pub fn set_numeric_variable(
+        &mut self,
+        name: impl Into<String>,
+        value: Number,
+    ) -> Result<(), EvalError> {
         let name = name.into();
         if is_reserved_constant(&name) {
             return Err(EvalError::ReservedName(name));
         }
-        ensure_finite(value, "variable assignment")?;
         self.variables.insert(name, value);
         Ok(())
     }
@@ -257,11 +272,11 @@ impl EvalContext {
     ///
     /// ```
     /// use graphcalc_ast::Expr;
-    /// use graphcalc_evaluator::{EvalContext, EvalOutput};
+    /// use graphcalc_evaluator::{EvalContext, EvalOutput, Number};
     ///
     /// let mut context = EvalContext::new();
     /// let output = context.evaluate(&Expr::Number(4.0)).unwrap();
-    /// assert_eq!(output, EvalOutput::Value(4.0));
+    /// assert_eq!(output, EvalOutput::Value(Number::Integer(4)));
     /// ```
     pub fn evaluate(&mut self, expr: &Expr) -> Result<EvalOutput, EvalError> {
         match expr {
@@ -291,6 +306,26 @@ impl EvalContext {
     /// assert_eq!(context.evaluate_numeric(&Expr::Number(2.5)).unwrap(), 2.5);
     /// ```
     pub fn evaluate_numeric(&mut self, expr: &Expr) -> Result<f64, EvalError> {
+        Ok(self.evaluate_number(expr)?.to_f64())
+    }
+
+    /// Evaluates an expression as a numeric value without updating `Ans`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the expression is an assignment or cannot be
+    /// evaluated as a finite real number.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use graphcalc_ast::Expr;
+    /// use graphcalc_evaluator::{EvalContext, Number};
+    ///
+    /// let mut context = EvalContext::new();
+    /// assert_eq!(context.evaluate_number(&Expr::Number(2.0)).unwrap(), Number::Integer(2));
+    /// ```
+    pub fn evaluate_number(&mut self, expr: &Expr) -> Result<Number, EvalError> {
         self.eval_numeric(expr, 0)
     }
 
@@ -325,13 +360,13 @@ impl EvalContext {
         }
     }
 
-    fn eval_numeric(&mut self, expr: &Expr, depth: usize) -> Result<f64, EvalError> {
+    fn eval_numeric(&mut self, expr: &Expr, depth: usize) -> Result<Number, EvalError> {
         if depth > MAX_RECURSION_DEPTH {
             return Err(EvalError::RecursionLimit);
         }
 
         let value = match expr {
-            Expr::Number(value) => *value,
+            Expr::Number(value) => Number::from_f64(*value)?,
             Expr::Variable(name) => self
                 .lookup_variable(name)
                 .ok_or_else(|| EvalError::UnknownVariable(name.clone()))?,
@@ -339,7 +374,7 @@ impl EvalContext {
                 let value = self.eval_numeric(rhs, depth)?;
                 match op {
                     UnaryOp::Pos => value,
-                    UnaryOp::Neg => -value,
+                    UnaryOp::Neg => value.neg_checked()?,
                 }
             }
             Expr::Binary { op, lhs, rhs } => {
@@ -349,16 +384,16 @@ impl EvalContext {
             }
             Expr::Factorial { value } => {
                 let value = self.eval_numeric(value, depth)?;
-                factorial(value)?
+                value.factorial_checked()?
             }
             Expr::FunctionCall { name, args } => self.eval_function(name, args, depth)?,
             Expr::Assignment { .. } => return Err(EvalError::AssignmentNotNumeric),
         };
 
-        ensure_finite(value, "evaluation")
+        Ok(value)
     }
 
-    fn lookup_variable(&self, name: &str) -> Option<f64> {
+    fn lookup_variable(&self, name: &str) -> Option<Number> {
         constant_value(name)
             .or_else(|| self.variables.get(name).copied())
             .or_else(|| {
@@ -370,35 +405,23 @@ impl EvalContext {
             })
     }
 
-    fn eval_binary(&self, op: BinaryOp, lhs: f64, rhs: f64) -> Result<f64, EvalError> {
-        let value = match op {
-            BinaryOp::Add => lhs + rhs,
-            BinaryOp::Sub => lhs - rhs,
-            BinaryOp::Mul => lhs * rhs,
-            BinaryOp::Div => {
-                if rhs == 0.0 {
-                    return Err(EvalError::DivisionByZero);
-                }
-                lhs / rhs
-            }
-            BinaryOp::Rem => {
-                if rhs == 0.0 {
-                    return Err(EvalError::DivisionByZero);
-                }
-                lhs.rem_euclid(rhs)
-            }
-            BinaryOp::Pow => {
-                let value = lhs.powf(rhs);
-                if value.is_nan() {
-                    return Err(EvalError::DomainError(format!("{lhs}^{rhs} is not real")));
-                }
-                value
-            }
-        };
-        ensure_finite(value, "binary operation")
+    fn eval_binary(&self, op: BinaryOp, lhs: Number, rhs: Number) -> Result<Number, EvalError> {
+        Ok(match op {
+            BinaryOp::Add => lhs.add_checked(rhs)?,
+            BinaryOp::Sub => lhs.sub_checked(rhs)?,
+            BinaryOp::Mul => lhs.mul_checked(rhs)?,
+            BinaryOp::Div => lhs.div_checked(rhs)?,
+            BinaryOp::Rem => lhs.rem_checked(rhs)?,
+            BinaryOp::Pow => lhs.pow_checked(rhs)?,
+        })
     }
 
-    fn eval_function(&mut self, name: &str, args: &[Expr], depth: usize) -> Result<f64, EvalError> {
+    fn eval_function(
+        &mut self,
+        name: &str,
+        args: &[Expr],
+        depth: usize,
+    ) -> Result<Number, EvalError> {
         let lowered = name.to_lowercase();
         if let Some(value) = self.eval_builtin(&lowered, args, depth)? {
             return Ok(value);
@@ -436,58 +459,72 @@ impl EvalContext {
         name: &str,
         args: &[Expr],
         depth: usize,
-    ) -> Result<Option<f64>, EvalError> {
+    ) -> Result<Option<Number>, EvalError> {
         let value = match name {
             "sin" => self.unary(args, depth, name, |context, x| {
-                Ok(context.to_radians(x).sin())
+                Ok(trig(x, context.angle_mode, "sin", f64::sin)?)
             })?,
             "cos" => self.unary(args, depth, name, |context, x| {
-                Ok(context.to_radians(x).cos())
+                Ok(trig(x, context.angle_mode, "cos", f64::cos)?)
             })?,
             "tan" => self.unary(args, depth, name, |context, x| {
-                Ok(context.to_radians(x).tan())
+                Ok(trig(x, context.angle_mode, "tan", f64::tan)?)
             })?,
             "asin" => self.unary(args, depth, name, |context, x| {
-                ensure_range(name, x, -1.0, 1.0)?;
-                Ok(context.from_radians(x.asin()))
+                Ok(inverse_trig(x, context.angle_mode, "asin", f64::asin)?)
             })?,
             "acos" => self.unary(args, depth, name, |context, x| {
-                ensure_range(name, x, -1.0, 1.0)?;
-                Ok(context.from_radians(x.acos()))
+                Ok(inverse_trig(x, context.angle_mode, "acos", f64::acos)?)
             })?,
             "atan" => self.unary(args, depth, name, |context, x| {
-                Ok(context.from_radians(x.atan()))
+                Number::from_f64(context.angle_mode.from_radians(x.to_f64().atan()))
+                    .map_err(Into::into)
             })?,
-            "sinh" => self.unary(args, depth, name, |_context, x| Ok(x.sinh()))?,
-            "cosh" => self.unary(args, depth, name, |_context, x| Ok(x.cosh()))?,
-            "tanh" => self.unary(args, depth, name, |_context, x| Ok(x.tanh()))?,
+            "sinh" => self.unary(args, depth, name, |_context, x| {
+                unary_real(x, "sinh", f64::sinh).map_err(Into::into)
+            })?,
+            "cosh" => self.unary(args, depth, name, |_context, x| {
+                unary_real(x, "cosh", f64::cosh).map_err(Into::into)
+            })?,
+            "tanh" => self.unary(args, depth, name, |_context, x| {
+                unary_real(x, "tanh", f64::tanh).map_err(Into::into)
+            })?,
             "ln" => self.unary(args, depth, name, |_context, x| {
                 ensure_positive(name, x)?;
-                Ok(x.ln())
+                unary_real(x, "ln", f64::ln).map_err(Into::into)
             })?,
             "log" => self.eval_log(args, depth)?,
-            "exp" => self.unary(args, depth, name, |_context, x| Ok(x.exp()))?,
+            "exp" => self.unary(args, depth, name, |_context, x| {
+                unary_real(x, "exp", f64::exp).map_err(Into::into)
+            })?,
             "sqrt" => self.unary(args, depth, name, |_context, x| {
                 ensure_non_negative(name, x)?;
-                Ok(x.sqrt())
+                unary_real(x, "sqrt", f64::sqrt).map_err(Into::into)
             })?,
-            "cbrt" => self.unary(args, depth, name, |_context, x| Ok(x.cbrt()))?,
-            "abs" => self.unary(args, depth, name, |_context, x| Ok(x.abs()))?,
-            "floor" => self.unary(args, depth, name, |_context, x| Ok(x.floor()))?,
-            "ceil" => self.unary(args, depth, name, |_context, x| Ok(x.ceil()))?,
-            "round" => self.unary(args, depth, name, |_context, x| Ok(x.round()))?,
-            "factorial" => self.unary(args, depth, name, |_context, x| factorial(x))?,
-            "gcd" => self.binary_integer(args, depth, name, gcd_i64)? as f64,
-            "lcm" => self.binary_integer(args, depth, name, lcm_i64)? as f64,
+            "cbrt" => self.unary(args, depth, name, |_context, x| {
+                unary_real(x, "cbrt", f64::cbrt).map_err(Into::into)
+            })?,
+            "abs" => self.unary(args, depth, name, |_context, x| {
+                unary_real(x, "abs", f64::abs).map_err(Into::into)
+            })?,
+            "floor" => self.unary(args, depth, name, |_context, x| {
+                unary_real(x, "floor", f64::floor).map_err(Into::into)
+            })?,
+            "ceil" => self.unary(args, depth, name, |_context, x| {
+                unary_real(x, "ceil", f64::ceil).map_err(Into::into)
+            })?,
+            "round" => self.unary(args, depth, name, |_context, x| {
+                unary_real(x, "round", f64::round).map_err(Into::into)
+            })?,
+            "factorial" => self.unary(args, depth, name, |_context, x| {
+                x.factorial_checked().map_err(Into::into)
+            })?,
+            "gcd" => Number::Integer(self.binary_integer(args, depth, name, gcd_i64)?),
+            "lcm" => Number::Integer(self.binary_integer(args, depth, name, lcm_i64)?),
             "min" => self.fold_variadic(args, depth, name, f64::min)?,
             "max" => self.fold_variadic(args, depth, name, f64::max)?,
             "pow" => self.binary(args, depth, name, |_context, lhs, rhs| {
-                let value = lhs.powf(rhs);
-                if value.is_nan() {
-                    Err(EvalError::DomainError(format!("{lhs}^{rhs} is not real")))
-                } else {
-                    Ok(value)
-                }
+                lhs.pow_checked(rhs).map_err(Into::into)
             })?,
             "random" => {
                 expect_arity(name, args, "0", 0)?;
@@ -496,7 +533,7 @@ impl EvalContext {
             _ => return Ok(None),
         };
 
-        Ok(Some(ensure_finite(value, name)?))
+        Ok(Some(value))
     }
 
     fn unary(
@@ -504,8 +541,8 @@ impl EvalContext {
         args: &[Expr],
         depth: usize,
         name: &str,
-        operation: impl FnOnce(&Self, f64) -> Result<f64, EvalError>,
-    ) -> Result<f64, EvalError> {
+        operation: impl FnOnce(&Self, Number) -> Result<Number, EvalError>,
+    ) -> Result<Number, EvalError> {
         expect_arity(name, args, "1", 1)?;
         let value = self.eval_numeric(&args[0], depth)?;
         operation(self, value)
@@ -516,8 +553,8 @@ impl EvalContext {
         args: &[Expr],
         depth: usize,
         name: &str,
-        operation: impl FnOnce(&Self, f64, f64) -> Result<f64, EvalError>,
-    ) -> Result<f64, EvalError> {
+        operation: impl FnOnce(&Self, Number, Number) -> Result<Number, EvalError>,
+    ) -> Result<Number, EvalError> {
         expect_arity(name, args, "2", 2)?;
         let lhs = self.eval_numeric(&args[0], depth)?;
         let rhs = self.eval_numeric(&args[1], depth)?;
@@ -534,7 +571,7 @@ impl EvalContext {
         expect_arity(name, args, "2", 2)?;
         let lhs = self.eval_numeric(&args[0], depth)?;
         let rhs = self.eval_numeric(&args[1], depth)?;
-        Ok(operation(to_i64(lhs, name)?, to_i64(rhs, name)?))
+        Ok(operation(lhs.to_i64(name)?, rhs.to_i64(name)?))
     }
 
     fn fold_variadic(
@@ -543,7 +580,7 @@ impl EvalContext {
         depth: usize,
         name: &str,
         operation: impl Fn(f64, f64) -> f64,
-    ) -> Result<f64, EvalError> {
+    ) -> Result<Number, EvalError> {
         if args.is_empty() {
             return Err(EvalError::Arity {
                 name: name.to_owned(),
@@ -554,25 +591,28 @@ impl EvalContext {
 
         let mut values = args.iter().map(|arg| self.eval_numeric(arg, depth));
         let first = values.next().expect("args is not empty")?;
-        values.try_fold(first, |acc, value| Ok(operation(acc, value?)))
+        let result = values.try_fold(first.to_f64(), |acc, value| {
+            Ok::<_, EvalError>(operation(acc, value?.to_f64()))
+        })?;
+        Ok(Number::from_f64(result)?)
     }
 
-    fn eval_log(&mut self, args: &[Expr], depth: usize) -> Result<f64, EvalError> {
+    fn eval_log(&mut self, args: &[Expr], depth: usize) -> Result<Number, EvalError> {
         match args.len() {
             1 => {
                 let value = self.eval_numeric(&args[0], depth)?;
                 ensure_positive("log", value)?;
-                Ok(value.log10())
+                Ok(unary_real(value, "log", f64::log10)?)
             }
             2 => {
                 let value = self.eval_numeric(&args[0], depth)?;
                 let base = self.eval_numeric(&args[1], depth)?;
                 ensure_positive("log", value)?;
                 ensure_positive("log base", base)?;
-                if (base - 1.0).abs() < f64::EPSILON {
-                    return Err(EvalError::DomainError("log base cannot be 1".to_owned()));
+                if (base.to_f64() - 1.0).abs() < f64::EPSILON {
+                    return Err(NumericError::DomainError("log base cannot be 1".to_owned()).into());
                 }
-                Ok(value.log(base))
+                Ok(Number::from_f64(value.to_f64().log(base.to_f64()))?)
             }
             found => Err(EvalError::Arity {
                 name: "log".to_owned(),
@@ -582,29 +622,13 @@ impl EvalContext {
         }
     }
 
-    fn to_radians(&self, value: f64) -> f64 {
-        match self.angle_mode {
-            AngleMode::Radian => value,
-            AngleMode::Degree => value.to_radians(),
-            AngleMode::Gradian => value * std::f64::consts::PI / 200.0,
-        }
-    }
-
-    fn from_radians(&self, value: f64) -> f64 {
-        match self.angle_mode {
-            AngleMode::Radian => value,
-            AngleMode::Degree => value.to_degrees(),
-            AngleMode::Gradian => value * 200.0 / std::f64::consts::PI,
-        }
-    }
-
-    fn next_random(&mut self) -> f64 {
+    fn next_random(&mut self) -> Number {
         let mut x = self.rng_state;
         x ^= x << 13;
         x ^= x >> 7;
         x ^= x << 17;
         self.rng_state = x;
-        x as f64 / u64::MAX as f64
+        Number::Real(x as f64 / u64::MAX as f64)
     }
 }
 
@@ -619,52 +643,24 @@ impl EvalContext {
 /// ```
 #[must_use]
 pub fn format_number(value: f64) -> String {
-    let value = if value == -0.0 { 0.0 } else { value };
-    if !value.is_finite() {
-        return value.to_string();
-    }
-
-    let abs = value.abs();
-    let mut text = if abs != 0.0 && !(1e-6..1e12).contains(&abs) {
-        format!("{value:.12e}")
-    } else {
-        format!("{value:.12}")
-    };
-    trim_numeric_text(&mut text);
-    text
-}
-
-fn trim_numeric_text(text: &mut String) {
-    if let Some(exponent_index) = text.find('e') {
-        let mut mantissa = text[..exponent_index].to_owned();
-        trim_numeric_text(&mut mantissa);
-        let exponent = text[exponent_index..].to_owned();
-        *text = format!("{mantissa}{exponent}");
-        return;
-    }
-
-    if text.contains('.') {
-        while text.ends_with('0') {
-            text.pop();
-        }
-        if text.ends_with('.') {
-            text.pop();
-        }
+    match Number::from_f64(value) {
+        Ok(value) => format_numeric_number(value),
+        Err(_) => value.to_string(),
     }
 }
 
-fn constant_value(name: &str) -> Option<f64> {
-    match name {
-        "pi" | "π" => Some(std::f64::consts::PI),
-        "e" => Some(std::f64::consts::E),
-        "tau" | "τ" => Some(std::f64::consts::TAU),
-        "phi" | "φ" => Some(1.618_033_988_749_895),
-        _ => None,
-    }
-}
-
-fn is_reserved_constant(name: &str) -> bool {
-    constant_value(name).is_some()
+/// Formats a calculator number for display without converting through callers.
+///
+/// # Examples
+///
+/// ```
+/// use graphcalc_evaluator::{format_numeric, Number};
+///
+/// assert_eq!(format_numeric(Number::Integer(2)), "2");
+/// ```
+#[must_use]
+pub fn format_numeric(value: Number) -> String {
+    format_numeric_number(value)
 }
 
 fn expect_arity(
@@ -681,81 +677,6 @@ fn expect_arity(
             expected: expected.to_owned(),
             found: args.len(),
         })
-    }
-}
-
-fn ensure_finite(value: f64, context: &str) -> Result<f64, EvalError> {
-    if value.is_finite() {
-        Ok(value)
-    } else {
-        Err(EvalError::NonFiniteResult(context.to_owned()))
-    }
-}
-
-fn ensure_non_negative(name: &str, value: f64) -> Result<(), EvalError> {
-    if value >= 0.0 {
-        Ok(())
-    } else {
-        Err(EvalError::DomainError(format!("{name} requires x >= 0")))
-    }
-}
-
-fn ensure_positive(name: &str, value: f64) -> Result<(), EvalError> {
-    if value > 0.0 {
-        Ok(())
-    } else {
-        Err(EvalError::DomainError(format!("{name} requires x > 0")))
-    }
-}
-
-fn ensure_range(name: &str, value: f64, min: f64, max: f64) -> Result<(), EvalError> {
-    if (min..=max).contains(&value) {
-        Ok(())
-    } else {
-        Err(EvalError::DomainError(format!(
-            "{name} requires {min} <= x <= {max}"
-        )))
-    }
-}
-
-fn factorial(value: f64) -> Result<f64, EvalError> {
-    if !is_integer(value) || value < 0.0 || value > MAX_FACTORIAL as f64 {
-        return Err(EvalError::InvalidFactorial(value));
-    }
-
-    let n = value.round() as u64;
-    Ok((1..=n).fold(1.0, |acc, value| acc * value as f64))
-}
-
-fn is_integer(value: f64) -> bool {
-    value.is_finite() && (value - value.round()).abs() <= INTEGER_EPSILON
-}
-
-fn to_i64(value: f64, name: &str) -> Result<i64, EvalError> {
-    if !is_integer(value) || value < i64::MIN as f64 + 1.0 || value > i64::MAX as f64 {
-        return Err(EvalError::DomainError(format!(
-            "{name} requires integer arguments"
-        )));
-    }
-    Ok(value.round() as i64)
-}
-
-fn gcd_i64(lhs: i64, rhs: i64) -> i64 {
-    let mut a = lhs.abs();
-    let mut b = rhs.abs();
-    while b != 0 {
-        let next = a % b;
-        a = b;
-        b = next;
-    }
-    a
-}
-
-fn lcm_i64(lhs: i64, rhs: i64) -> i64 {
-    if lhs == 0 || rhs == 0 {
-        0
-    } else {
-        (lhs / gcd_i64(lhs, rhs) * rhs).abs()
     }
 }
 

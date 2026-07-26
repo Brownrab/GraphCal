@@ -5,7 +5,7 @@ use graphcalc_cas::{
     SymbolicExpr, collect_polynomial, differentiate, expand, factor_polynomial, integrate_basic,
     limit, simplify, solve_polynomial_zero, taylor_series,
 };
-use graphcalc_evaluator::{AngleMode, EvalContext, format_number};
+use graphcalc_evaluator::{AngleMode, EvalContext, format_number, format_numeric};
 use graphcalc_geometry::{
     Circle, Line, Point, circle_circle_intersections, line_line_intersection,
 };
@@ -105,7 +105,7 @@ fn print_variables(context: &EvalContext) {
     let mut variables: Vec<_> = context.variables().iter().collect();
     variables.sort_by(|(left, _), (right, _)| left.cmp(right));
     for (name, value) in variables {
-        println!("{name} = {}", format_number(*value));
+        println!("{name} = {}", format_numeric(*value));
     }
 }
 

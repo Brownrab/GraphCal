@@ -1392,10 +1392,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "graphcalc-core"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "thiserror 2.0.18",
+]
+
+[[package]]
 name = "graphcalc-evaluator"
 version = "0.1.0"
 dependencies = [
  "graphcalc-ast",
+ "graphcalc-core",
+ "graphcalc-numerics",
  "graphcalc-parser",
  "thiserror 2.0.18",
 ]
@@ -1435,6 +1445,15 @@ dependencies = [
 name = "graphcalc-lexer"
 version = "0.1.0"
 dependencies = [
+ "thiserror 2.0.18",
+]
+
+[[package]]
+name = "graphcalc-numerics"
+version = "0.1.0"
+dependencies = [
+ "graphcalc-core",
+ "serde",
  "thiserror 2.0.18",
 ]
 

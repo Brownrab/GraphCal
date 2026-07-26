@@ -1,0 +1,10 @@
+[package]
+name = "graphcalc-numerics"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+graphcalc-core.workspace = true
+serde.workspace = true
+thiserror.workspace = true

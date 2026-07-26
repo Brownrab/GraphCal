@@ -6,7 +6,7 @@ use eframe::egui::{self, Color32, RichText, Stroke};
 use egui_plot::{HLine, Legend, Line, Plot, PlotBounds, Points, VLine};
 use geometry_panel::GeometryPanelState;
 use graphcalc_ast::Expr;
-use graphcalc_evaluator::{AngleMode, EvalContext, format_number};
+use graphcalc_evaluator::{AngleMode, EvalContext, format_number, format_numeric};
 use graphcalc_graph::{
     GraphViewport, find_roots, integrate_trapezoid, sample_cartesian, sample_derivative,
 };
@@ -376,7 +376,7 @@ impl GraphCalcApp {
                 for (name, value) in variables {
                     ui.horizontal(|ui| {
                         ui.monospace(name);
-                        ui.label(format_number(*value));
+                        ui.label(format_numeric(*value));
                     });
                 }
             });

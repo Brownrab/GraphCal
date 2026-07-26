@@ -1,5 +1,7 @@
 [workspace]
 members = [
+    "crates/core",
+    "crates/numerics",
     "crates/ast",
     "crates/lexer",
     "crates/parser",
@@ -23,6 +25,8 @@ egui_plot = "0.36.0"
 serde = { version = "1.0.228", features = ["derive"] }
 thiserror = "2.0.18"
 
+graphcalc-core = { path = "crates/core" }
+graphcalc-numerics = { path = "crates/numerics" }
 graphcalc-ast = { path = "crates/ast" }
 graphcalc-lexer = { path = "crates/lexer" }
 graphcalc-parser = { path = "crates/parser" }

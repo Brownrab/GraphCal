@@ -5,7 +5,9 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+graphcalc-core.workspace = true
 graphcalc-ast.workspace = true
+graphcalc-numerics.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
