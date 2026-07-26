@@ -9,6 +9,8 @@ use graphcalc_evaluator::{EvalContext, EvalError};
 const DEFAULT_SAMPLES: usize = 1200;
 const ROOT_SCAN_SAMPLES: usize = 768;
 const ROOT_BISECTION_STEPS: usize = 64;
+const FEATURE_SCAN_SAMPLES: usize = 768;
+const EXTREMUM_BISECTION_STEPS: usize = 48;
 
 /// Rectangular graph viewport.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -123,6 +125,44 @@ pub struct RootEstimate {
     /// Root x coordinate.
     pub x: f64,
     /// Residual y value at the estimate.
+    pub y: f64,
+}
+
+/// Approximate intersection between two Cartesian graphs.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct IntersectionEstimate {
+    /// Intersection x coordinate.
+    pub x: f64,
+    /// Intersection y coordinate.
+    pub y: f64,
+    /// Residual difference between both graphs at the estimate.
+    pub residual: f64,
+}
+
+/// Local extremum classification.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExtremumKind {
+    /// Local minimum.
+    Minimum,
+    /// Local maximum.
+    Maximum,
+}
+
+/// Approximate local extremum.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ExtremumEstimate {
+    /// Extremum kind.
+    pub kind: ExtremumKind,
+    /// Extremum x coordinate.
+    pub x: f64,
+    /// Extremum y coordinate.
+    pub y: f64,
+}
+
+/// Y-axis intercept.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct YIntercept {
+    /// Intercept y coordinate at `x = 0`.
     pub y: f64,
 }
 
@@ -324,6 +364,134 @@ pub fn find_roots(
     roots
 }
 
+/// Finds the y-axis intercept when `x = 0` can be evaluated.
+///
+/// # Examples
+///
+/// ```
+/// use graphcalc_evaluator::EvalContext;
+/// use graphcalc_graph::find_y_intercept;
+/// use graphcalc_parser::parse_expression;
+///
+/// let expr = parse_expression("x + 2").unwrap();
+/// assert_eq!(find_y_intercept(&expr, &EvalContext::new(), "x").unwrap().y, 2.0);
+/// ```
+#[must_use]
+pub fn find_y_intercept(expr: &Expr, context: &EvalContext, variable: &str) -> Option<YIntercept> {
+    evaluate_at(expr, context, variable, 0.0).map(|y| YIntercept { y })
+}
+
+/// Finds approximate intersections between two Cartesian functions.
+///
+/// # Examples
+///
+/// ```
+/// use graphcalc_evaluator::EvalContext;
+/// use graphcalc_graph::{find_intersections, GraphViewport};
+/// use graphcalc_parser::parse_expression;
+///
+/// let lhs = parse_expression("x").unwrap();
+/// let rhs = parse_expression("2 - x").unwrap();
+/// let points = find_intersections(&lhs, &rhs, &EvalContext::new(), &GraphViewport::default(), "x");
+/// assert!(points.iter().any(|point| (point.x - 1.0).abs() < 1e-6));
+/// ```
+#[must_use]
+pub fn find_intersections(
+    lhs: &Expr,
+    rhs: &Expr,
+    context: &EvalContext,
+    viewport: &GraphViewport,
+    variable: &str,
+) -> Vec<IntersectionEstimate> {
+    let viewport = viewport.normalized();
+    let samples = FEATURE_SCAN_SAMPLES.max(2);
+    let step = (viewport.x_max - viewport.x_min) / (samples - 1) as f64;
+    let mut intersections = Vec::new();
+    let mut previous: Option<(f64, f64)> = None;
+
+    for index in 0..samples {
+        let x = viewport.x_min + index as f64 * step;
+        let Some(delta) = graph_delta(lhs, rhs, context, variable, x) else {
+            previous = None;
+            continue;
+        };
+
+        if delta.abs() <= 1e-9
+            && let Some(point) = intersection_at(lhs, rhs, context, variable, x)
+        {
+            push_intersection(&mut intersections, point);
+        }
+
+        if let Some((prev_x, prev_delta)) = previous
+            && prev_delta.signum() != delta.signum()
+            && let Some(point) = bisect_intersection(lhs, rhs, context, variable, prev_x, x)
+        {
+            push_intersection(&mut intersections, point);
+        }
+
+        previous = Some((x, delta));
+    }
+
+    intersections
+}
+
+/// Finds approximate local extrema in the viewport by scanning derivative sign changes.
+///
+/// # Examples
+///
+/// ```
+/// use graphcalc_evaluator::EvalContext;
+/// use graphcalc_graph::{find_extrema, ExtremumKind, GraphViewport};
+/// use graphcalc_parser::parse_expression;
+///
+/// let expr = parse_expression("x^2").unwrap();
+/// let extrema = find_extrema(&expr, &EvalContext::new(), &GraphViewport::default(), "x");
+/// assert!(extrema.iter().any(|point| point.kind == ExtremumKind::Minimum && point.x.abs() < 1e-5));
+/// ```
+#[must_use]
+pub fn find_extrema(
+    expr: &Expr,
+    context: &EvalContext,
+    viewport: &GraphViewport,
+    variable: &str,
+) -> Vec<ExtremumEstimate> {
+    let viewport = viewport.normalized();
+    let samples = FEATURE_SCAN_SAMPLES.max(3);
+    let step = (viewport.x_max - viewport.x_min) / (samples - 1) as f64;
+    let derivative_step = step.abs().max(1e-5);
+    let mut extrema = Vec::new();
+    let mut previous: Option<(f64, f64)> = None;
+
+    for index in 0..samples {
+        let x = viewport.x_min + index as f64 * step;
+        let derivative = derivative_at(expr, context, variable, x, derivative_step).ok();
+        let Some(derivative) = derivative.filter(|value| value.is_finite()) else {
+            previous = None;
+            continue;
+        };
+
+        if let Some((prev_x, prev_derivative)) = previous
+            && prev_derivative.signum() != derivative.signum()
+            && let Some(point) = bisect_extremum(
+                expr,
+                context,
+                variable,
+                prev_x,
+                x,
+                derivative_step,
+                prev_derivative,
+                derivative,
+            )
+        {
+            push_extremum(&mut extrema, point);
+        }
+
+        previous = Some((x, derivative));
+    }
+
+    extrema
+}
+
 fn sample_values(
     viewport: &GraphViewport,
     mut evaluate: impl FnMut(f64) -> Option<f64>,
@@ -370,6 +538,19 @@ fn sample_values(
 
 fn evaluate_at(expr: &Expr, context: &EvalContext, variable: &str, x: f64) -> Option<f64> {
     evaluate_at_result(expr, context, variable, x).ok()
+}
+
+fn graph_delta(
+    lhs: &Expr,
+    rhs: &Expr,
+    context: &EvalContext,
+    variable: &str,
+    x: f64,
+) -> Option<f64> {
+    let lhs = evaluate_at(lhs, context, variable, x)?;
+    let rhs = evaluate_at(rhs, context, variable, x)?;
+    let delta = lhs - rhs;
+    delta.is_finite().then_some(delta)
 }
 
 fn evaluate_at_result(
@@ -423,6 +604,98 @@ fn bisect_root(
     Some(RootEstimate { x: mid_x, y: mid_y })
 }
 
+fn bisect_intersection(
+    lhs: &Expr,
+    rhs: &Expr,
+    context: &EvalContext,
+    variable: &str,
+    mut left_x: f64,
+    mut right_x: f64,
+) -> Option<IntersectionEstimate> {
+    let mut left_delta = graph_delta(lhs, rhs, context, variable, left_x)?;
+    let right_delta = graph_delta(lhs, rhs, context, variable, right_x)?;
+    if left_delta.signum() == right_delta.signum() {
+        return None;
+    }
+
+    let mut mid_x = left_x;
+    for _ in 0..ROOT_BISECTION_STEPS {
+        mid_x = (left_x + right_x) * 0.5;
+        let mid_delta = graph_delta(lhs, rhs, context, variable, mid_x)?;
+        if mid_delta.abs() <= 1e-12 {
+            break;
+        }
+        if left_delta.signum() == mid_delta.signum() {
+            left_x = mid_x;
+            left_delta = mid_delta;
+        } else {
+            right_x = mid_x;
+        }
+    }
+
+    intersection_at(lhs, rhs, context, variable, mid_x)
+}
+
+fn intersection_at(
+    lhs: &Expr,
+    rhs: &Expr,
+    context: &EvalContext,
+    variable: &str,
+    x: f64,
+) -> Option<IntersectionEstimate> {
+    let lhs_y = evaluate_at(lhs, context, variable, x)?;
+    let rhs_y = evaluate_at(rhs, context, variable, x)?;
+    let y = (lhs_y + rhs_y) * 0.5;
+    let residual = (lhs_y - rhs_y).abs();
+    y.is_finite()
+        .then_some(IntersectionEstimate { x, y, residual })
+}
+
+fn bisect_extremum(
+    expr: &Expr,
+    context: &EvalContext,
+    variable: &str,
+    mut left_x: f64,
+    mut right_x: f64,
+    derivative_step: f64,
+    mut left_derivative: f64,
+    right_derivative: f64,
+) -> Option<ExtremumEstimate> {
+    if left_derivative.signum() == right_derivative.signum() {
+        return None;
+    }
+
+    for _ in 0..EXTREMUM_BISECTION_STEPS {
+        let mid_x = (left_x + right_x) * 0.5;
+        let mid_derivative = derivative_at(expr, context, variable, mid_x, derivative_step).ok()?;
+        if mid_derivative.abs() <= 1e-10 {
+            left_x = mid_x;
+            right_x = mid_x;
+            break;
+        }
+        if left_derivative.signum() == mid_derivative.signum() {
+            left_x = mid_x;
+            left_derivative = mid_derivative;
+        } else {
+            right_x = mid_x;
+        }
+    }
+
+    let x = (left_x + right_x) * 0.5;
+    let y = evaluate_at(expr, context, variable, x)?;
+    let left_y = evaluate_at(expr, context, variable, x - derivative_step)?;
+    let right_y = evaluate_at(expr, context, variable, x + derivative_step)?;
+    let kind = if y <= left_y && y <= right_y {
+        ExtremumKind::Minimum
+    } else if y >= left_y && y >= right_y {
+        ExtremumKind::Maximum
+    } else {
+        return None;
+    };
+
+    Some(ExtremumEstimate { kind, x, y })
+}
+
 fn push_root(roots: &mut Vec<RootEstimate>, root: RootEstimate) {
     if roots
         .last()
@@ -431,6 +704,26 @@ fn push_root(roots: &mut Vec<RootEstimate>, root: RootEstimate) {
         return;
     }
     roots.push(root);
+}
+
+fn push_intersection(points: &mut Vec<IntersectionEstimate>, point: IntersectionEstimate) {
+    if points
+        .last()
+        .is_some_and(|previous| (previous.x - point.x).abs() < 1e-6)
+    {
+        return;
+    }
+    points.push(point);
+}
+
+fn push_extremum(points: &mut Vec<ExtremumEstimate>, point: ExtremumEstimate) {
+    if points
+        .last()
+        .is_some_and(|previous| (previous.x - point.x).abs() < 1e-5)
+    {
+        return;
+    }
+    points.push(point);
 }
 
 #[cfg(test)]
@@ -464,5 +757,43 @@ mod tests {
 
         assert!(roots.iter().any(|root| (root.x + 1.0).abs() < 1e-6));
         assert!(roots.iter().any(|root| (root.x - 1.0).abs() < 1e-6));
+    }
+
+    #[test]
+    fn finds_graph_intersections() {
+        let lhs = parse_expression("x").unwrap();
+        let rhs = parse_expression("2-x").unwrap();
+
+        let intersections = find_intersections(
+            &lhs,
+            &rhs,
+            &EvalContext::new(),
+            &GraphViewport::new(-2.0, 4.0, -2.0, 4.0, 400),
+            "x",
+        );
+
+        assert!(
+            intersections
+                .iter()
+                .any(|point| { (point.x - 1.0).abs() < 1e-6 && (point.y - 1.0).abs() < 1e-6 })
+        );
+    }
+
+    #[test]
+    fn finds_quadratic_minimum() {
+        let expr = parse_expression("x^2").unwrap();
+
+        let extrema = find_extrema(
+            &expr,
+            &EvalContext::new(),
+            &GraphViewport::new(-2.0, 2.0, -1.0, 4.0, 400),
+            "x",
+        );
+
+        assert!(
+            extrema
+                .iter()
+                .any(|point| point.kind == ExtremumKind::Minimum && point.x.abs() < 1e-5)
+        );
     }
 }

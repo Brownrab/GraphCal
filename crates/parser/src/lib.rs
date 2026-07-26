@@ -267,6 +267,13 @@ impl Parser {
             .consume_if(|kind| matches!(kind, TokenKind::LeftParen))
             .is_none()
         {
+            if is_natural_unary_function(&name) && self.current_starts_prefix_arg() {
+                let arg = self.parse_bp(PREFIX_RBP)?;
+                return Ok(Expr::FunctionCall {
+                    name,
+                    args: vec![arg],
+                });
+            }
             return Ok(Expr::Variable(name));
         }
 
@@ -311,6 +318,19 @@ impl Parser {
             matches!(
                 token.kind,
                 TokenKind::Number(_) | TokenKind::Identifier(_) | TokenKind::LeftParen
+            )
+        })
+    }
+
+    fn current_starts_prefix_arg(&self) -> bool {
+        self.current().is_some_and(|token| {
+            matches!(
+                token.kind,
+                TokenKind::Number(_)
+                    | TokenKind::Identifier(_)
+                    | TokenKind::Plus
+                    | TokenKind::Minus
+                    | TokenKind::LeftParen
             )
         })
     }
@@ -388,6 +408,31 @@ fn token_name(kind: &TokenKind) -> String {
     }
 }
 
+fn is_natural_unary_function(name: &str) -> bool {
+    matches!(
+        name,
+        "sin"
+            | "cos"
+            | "tan"
+            | "asin"
+            | "acos"
+            | "atan"
+            | "sinh"
+            | "cosh"
+            | "tanh"
+            | "ln"
+            | "log"
+            | "exp"
+            | "sqrt"
+            | "cbrt"
+            | "abs"
+            | "floor"
+            | "ceil"
+            | "round"
+            | "factorial"
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -458,5 +503,21 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn parses_natural_unary_function_syntax() {
+        let expr = parse_expression("sin x + sqrt 9").unwrap();
+
+        let Expr::Binary {
+            op: BinaryOp::Add,
+            lhs,
+            rhs,
+        } = expr
+        else {
+            panic!("expected addition");
+        };
+        assert!(matches!(*lhs, Expr::FunctionCall { .. }));
+        assert!(matches!(*rhs, Expr::FunctionCall { .. }));
     }
 }
