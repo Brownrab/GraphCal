@@ -43,6 +43,8 @@ struct GraphCalcApp {
     integral_end: f64,
     integral_result: Option<String>,
     pointer: Option<(f64, f64)>,
+    decimal_places: usize,
+    clicked_point: Option<ClickedPoint>,
 }
 
 impl GraphCalcApp {
@@ -66,6 +68,8 @@ impl GraphCalcApp {
             integral_end: 1.0,
             integral_result: None,
             pointer: None,
+            decimal_places: 4,
+            clicked_point: None,
         };
         app.add_graph_from_source("sin(x)");
         app.add_graph_from_source("cos(x)");
@@ -137,6 +141,10 @@ impl GraphCalcApp {
         self.selected_graph_id
             .and_then(|id| self.graphs.iter().find(|entry| entry.id == id))
             .or_else(|| self.graphs.iter().find(|entry| entry.expr.is_some()))
+    }
+
+    fn format_coordinate(&self, value: f64) -> String {
+        format_number_with_decimals(value, self.decimal_places)
     }
 
     fn show_sidebar(&mut self, ui: &mut egui::Ui) {
@@ -249,6 +257,10 @@ impl GraphCalcApp {
 
         ui.checkbox(&mut self.show_crosshair, "crosshair");
         ui.checkbox(&mut self.show_roots, "roots");
+
+        ui.separator();
+        ui.label("Display");
+        ui.add(egui::Slider::new(&mut self.decimal_places, 0..=10).text("decimal places"));
     }
 
     fn show_graph_controls(&mut self, ui: &mut egui::Ui) {
@@ -393,6 +405,9 @@ impl GraphCalcApp {
             .default_y_bounds(viewport.y_min, viewport.y_max)
             .min_size(egui::vec2(400.0, 360.0));
 
+        let mut clicked_in_plot = false;
+        let mut clicked_coords: Option<(f64, f64)> = None;
+
         plot.show(ui, |plot_ui| {
             if self.reset_plot_bounds {
                 plot_ui.set_plot_bounds(PlotBounds::from_min_max(
@@ -474,6 +489,10 @@ impl GraphCalcApp {
                     plot_ui.vline(VLine::new("cursor x", pointer.x).stroke(stroke));
                     plot_ui.hline(HLine::new("cursor y", pointer.y).stroke(stroke));
                 }
+                if plot_ui.ctx().input(|i| i.pointer.primary_clicked()) {
+                    clicked_in_plot = true;
+                    clicked_coords = Some((pointer.x, pointer.y));
+                }
             } else {
                 self.pointer = None;
             }
@@ -488,19 +507,45 @@ impl GraphCalcApp {
             );
         });
 
+        if clicked_in_plot {
+            if let Some((x, y)) = clicked_coords {
+                self.clicked_point = Some(ClickedPoint { x, y });
+            }
+        }
+
         self.show_trace(ui);
     }
 
     fn show_trace(&self, ui: &mut egui::Ui) {
+        let mut content_displayed = false;
+
+        if let Some(ClickedPoint { x, y }) = self.clicked_point {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    RichText::new(format!(
+                        "clicked: x={}, y={}",
+                        self.format_coordinate(x),
+                        self.format_coordinate(y)
+                    ))
+                    .strong(),
+                );
+            });
+            content_displayed = true;
+        }
+
         let Some((x, y)) = self.pointer else {
             return;
         };
 
+        if content_displayed {
+            ui.separator();
+        }
+
         ui.horizontal_wrapped(|ui| {
             ui.label(format!(
                 "cursor: x={}, y={}",
-                format_number(x),
-                format_number(y)
+                self.format_coordinate(x),
+                self.format_coordinate(y)
             ));
             for entry in self.graphs.iter().filter(|entry| entry.visible) {
                 let Some(expr) = &entry.expr else {
@@ -512,8 +557,12 @@ impl GraphCalcApp {
                     .and_then(|()| context.evaluate_numeric(expr));
                 if let Ok(value) = value {
                     ui.label(
-                        RichText::new(format!("{}={}", entry.source, format_number(value)))
-                            .color(entry.color),
+                        RichText::new(format!(
+                            "{}={}",
+                            entry.source,
+                            self.format_coordinate(value)
+                        ))
+                        .color(entry.color),
                     );
                 }
             }
@@ -540,6 +589,11 @@ impl eframe::App for GraphCalcApp {
 struct HistoryEntry {
     input: String,
     output: String,
+}
+
+struct ClickedPoint {
+    x: f64,
+    y: f64,
 }
 
 struct GraphEntry {
@@ -586,6 +640,27 @@ impl GraphEntry {
                 self.error = Some(format!("parse error: {error}"));
             }
         }
+    }
+}
+
+fn format_number_with_decimals(value: f64, decimal_places: usize) -> String {
+    let value = if value == -0.0 { 0.0 } else { value };
+    if !value.is_finite() {
+        return value.to_string();
+    }
+
+    let abs = value.abs();
+    if abs == 0.0 {
+        return "0".to_owned();
+    }
+
+    if (1e-6..1e12).contains(&abs) {
+        format!("{:.prec$}", value, prec = decimal_places)
+            .trim_end_matches('0')
+            .trim_end_matches('.')
+            .to_owned()
+    } else {
+        format_number(value)
     }
 }
 
