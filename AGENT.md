@@ -1147,14 +1147,14 @@ The codebase should remain clean, modular, well-tested, and approachable for ope
 ### Documentation (COMPLETE)
 
 **Files Created**:
-1. `CAS_ENHANCEMENTS.md` - Technical documentation (8.4 KB)
+1. `files/CAS_ENHANCEMENTS.md` - Technical documentation (8.4 KB)
    - Detailed description of all integration techniques
    - Cardano and Ferrari formula derivations
    - Architecture and design decisions
    - Usage examples
    - Performance notes
 
-2. `DEVELOPMENT_SUMMARY.md` - Development report (10.4 KB)
+2. `files/DEVELOPMENT_SUMMARY.md` - Development report (10.4 KB)
    - Complete feature inventory
    - Requirements verification checklist
    - Code statistics and metrics
