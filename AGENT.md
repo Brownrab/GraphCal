@@ -1161,7 +1161,7 @@ The codebase should remain clean, modular, well-tested, and approachable for ope
    - Future enhancement opportunities
 
 **Files Updated**:
-1. `INSTRUCTIONS.md` - User documentation
+1. `readme.md` - User documentation
    - Added `cas integrate-advanced` command
    - Documented new equation solving capabilities
    - Updated CAS limitations section
