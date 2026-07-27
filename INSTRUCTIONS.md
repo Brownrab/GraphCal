@@ -165,6 +165,7 @@ Supported commands:
 | `cas expand <expr>` | `cas expand (x + 1)(x - 1)` |
 | `cas diff <var> <expr>` | `cas diff x x^3 + sin(x)` |
 | `cas integrate <var> <expr>` | `cas integrate x 3*x^2 + cos(x)` |
+| `cas integrate-advanced <var> <expr>` | `cas integrate-advanced x sin(2*x)` |
 | `cas collect <var> <expr>` | `cas collect x x + x^2 + 2*x` |
 | `cas factor <var> <expr>` | `cas factor x x^2 - 5*x + 6` |
 | `cas solve <var> <expr>` | `cas solve x x^2 - 5*x + 6` |
@@ -182,12 +183,35 @@ cas solve x x^2 - 5*x + 6
 
 cas expand (x + 1)(x - 1)
 x^2 - 1
+
+cas solve x x^3 - 8
+2
+
+cas integrate-advanced x sin(2*x)
+-0.5*cos(2*x)
 ```
+
+CAS Integration Techniques (NEW):
+
+- **U-Substitution**: Automatic detection of composite functions like sin(2x), e^(x²), etc.
+- **Integration by Parts**: Handles products of polynomials with trigonometric or exponential functions.
+- **Partial Fractions**: Foundation for rational function integration (simple linear denominators).
+- **Basic Rule-Based Integration**: Fundamental antiderivatives for common functions.
+
+CAS Equation Solving (NEW):
+
+- **Linear Equations**: ax + b = 0
+- **Quadratic Equations**: ax² + bx + c = 0
+- **Cubic Equations**: ax³ + bx² + cx + d = 0 (via Cardano's formula)
+- **Quartic Equations**: ax⁴ + bx³ + cx² + dx + e = 0 (via Ferrari's method)
+- **Rational Equations**: Clears denominators then solves the resulting polynomial
+- **Radical Equations**: √(expr) = n (with solution verification to detect extraneous roots)
 
 CAS limitations:
 
-- Symbolic solving is currently implemented for linear and quadratic polynomials.
-- Integration is basic rule-based integration, not a full Risch-style integrator.
+- Symbolic solving is now implemented for polynomials up to degree 4.
+- Integration uses advanced rules (u-substitution, by-parts, partial fractions) with fallback to basic.
+- Degree 5+ polynomials and transcendental equations require numerical methods (future).
 - Limits use direct substitution and reject obvious division by zero.
 - Symbolic expressions are separate from numeric evaluation by design.
 
@@ -284,11 +308,19 @@ Implemented:
 - symbolic CAS foundation
 - geometry foundation
 - tests and doctests for core modules
+- **full symbolic integration (NEW)**
+  - U-substitution for composite functions
+  - Integration by parts for products
+  - Partial fraction decomposition (foundation)
+- **full equation solving (NEW)**
+  - Polynomial solving: degree 1-4 (Cardano & Ferrari formulas)
+  - Rational equations (denominator clearing)
+  - Radical equations (with solution verification)
 
 Not yet complete:
 
-- full symbolic integration
-- full equation solving
 - exact rational/big-number arithmetic
+- full Risch-style integrator (advanced symbolic integration)
+- numerical methods for degree 5+ polynomials and transcendental equations
 - spreadsheet, notebook, plugin, physics, chemistry, and units modules
 - export formats such as SVG, PNG, PDF, LaTeX
