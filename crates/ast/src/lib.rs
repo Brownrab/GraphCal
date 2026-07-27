@@ -4,13 +4,14 @@
 //! logic. Keeping the AST isolated prevents higher layers from leaking into the
 //! mathematical core.
 
+use graphcalc_numerics::NumericLiteral;
 use serde::{Deserialize, Serialize};
 
 /// A parsed mathematical expression.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Expr {
-    /// A finite real number.
-    Number(f64),
+    /// A numeric literal preserving source precision.
+    Number(NumericLiteral),
     /// A named variable or constant.
     Variable(String),
     /// A prefix unary expression.
@@ -57,9 +58,10 @@ impl Expr {
     ///
     /// ```
     /// use graphcalc_ast::Expr;
+    /// use graphcalc_numerics::NumericLiteral;
     ///
-    /// let expr = Expr::Number(2.0).boxed();
-    /// assert!(matches!(*expr, Expr::Number(2.0)));
+    /// let expr = Expr::Number(NumericLiteral::parse("2").unwrap()).boxed();
+    /// assert!(matches!(*expr, Expr::Number(NumericLiteral::Integer(2))));
     /// ```
     #[must_use]
     pub fn boxed(self) -> Box<Self> {

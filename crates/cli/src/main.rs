@@ -5,7 +5,9 @@ use graphcalc_cas::{
     SymbolicExpr, collect_polynomial, differentiate, expand, factor_polynomial, integrate_basic,
     limit, simplify, solve_polynomial_zero, taylor_series,
 };
-use graphcalc_evaluator::{AngleMode, EvalContext, format_number, format_numeric};
+use graphcalc_evaluator::{
+    AngleMode, DisplayMode, EvalContext, format_eval_output, format_number, format_numeric_with_mode,
+};
 use graphcalc_geometry::{
     Circle, Line, Point, circle_circle_intersections, line_line_intersection,
 };
@@ -54,6 +56,14 @@ fn main() -> ExitCode {
                 context.set_angle_mode(AngleMode::Gradian);
                 println!("angle mode: gradians");
             }
+            ":frac" => {
+                context.set_display_mode(DisplayMode::Fraction);
+                println!("display mode: fraction");
+            }
+            ":dec" => {
+                context.set_display_mode(DisplayMode::Decimal);
+                println!("display mode: decimal");
+            }
             expression => {
                 if let Some(command) = expression.strip_prefix("cas ") {
                     handle_cas_command(command);
@@ -62,7 +72,12 @@ fn main() -> ExitCode {
                 } else {
                     match parse_expression(expression) {
                         Ok(expr) => match context.evaluate(&expr) {
-                            Ok(output) => println!("{output}"),
+                            Ok(output) => {
+                                println!(
+                                    "{}",
+                                    format_eval_output(&output, context.display_mode())
+                                );
+                            }
                             Err(error) => eprintln!("error: {error}"),
                         },
                         Err(error) => eprintln!("parse error: {error}"),
@@ -76,6 +91,7 @@ fn main() -> ExitCode {
 fn print_help() {
     println!("Commands:");
     println!("  :rad, :deg, :grad   set angle mode");
+    println!("  :frac, :dec         set fraction/decimal display");
     println!("  :vars               show variables");
     println!("  :funcs              show user functions");
     println!("  cas simplify <expr>");
@@ -105,7 +121,7 @@ fn print_variables(context: &EvalContext) {
     let mut variables: Vec<_> = context.variables().iter().collect();
     variables.sort_by(|(left, _), (right, _)| left.cmp(right));
     for (name, value) in variables {
-        println!("{name} = {}", format_numeric(*value));
+        println!("{name} = {}", format_numeric_with_mode(value, context.display_mode()));
     }
 }
 

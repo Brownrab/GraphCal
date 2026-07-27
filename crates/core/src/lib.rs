@@ -23,6 +23,21 @@ impl Default for AngleMode {
     }
 }
 
+/// Calculator display mode for numeric results.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DisplayMode {
+    /// Decimal (or scientific) notation.
+    Decimal,
+    /// Reduced fraction when the value is exactly rational.
+    Fraction,
+}
+
+impl Default for DisplayMode {
+    fn default() -> Self {
+        Self::Decimal
+    }
+}
+
 impl AngleMode {
     /// Converts a value in this angle mode to radians.
     ///

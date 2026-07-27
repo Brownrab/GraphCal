@@ -8,7 +8,9 @@ use eframe::egui::{self, Color32, RichText, Stroke};
 use egui_plot::{HLine, Legend, Line, Plot, PlotBounds, PlotPoint, Points, Text, VLine};
 use geometry_panel::GeometryPanelState;
 use graphcalc_ast::{AssignmentTarget, Expr};
-use graphcalc_evaluator::{AngleMode, EvalContext, format_number, format_numeric};
+use graphcalc_evaluator::{
+    AngleMode, DisplayMode, EvalContext, format_eval_output, format_number, format_numeric_with_mode,
+};
 use graphcalc_graph::{
     ExtremumKind, GraphViewport, find_extrema, find_intersections, find_roots, find_y_intercept,
     integrate_trapezoid, sample_cartesian, sample_derivative,
@@ -101,7 +103,8 @@ impl GraphCalcApp {
         match parse_expression(&normalized) {
             Ok(expr) => match self.context.evaluate(&expr) {
                 Ok(output) => {
-                    let output_text = output.to_string();
+                    let output_text =
+                        format_eval_output(&output, self.context.display_mode());
                     self.status = output_text.clone();
                     self.history.push(HistoryEntry {
                         input: source,
@@ -229,6 +232,16 @@ impl GraphCalcApp {
         });
         if mode != self.context.angle_mode() {
             self.context.set_angle_mode(mode);
+        }
+
+        ui.label("Display");
+        let mut display_mode = self.context.display_mode();
+        ui.horizontal(|ui| {
+            ui.radio_value(&mut display_mode, DisplayMode::Decimal, "dec");
+            ui.radio_value(&mut display_mode, DisplayMode::Fraction, "frac");
+        });
+        if display_mode != self.context.display_mode() {
+            self.context.set_display_mode(display_mode);
         }
     }
 
@@ -552,7 +565,7 @@ impl GraphCalcApp {
                 for (name, value) in variables {
                     ui.horizontal(|ui| {
                         ui.monospace(name);
-                        ui.label(format_numeric(*value));
+                        ui.label(format_numeric_with_mode(value, self.context.display_mode()));
                     });
                 }
             });

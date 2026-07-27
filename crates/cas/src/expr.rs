@@ -166,7 +166,7 @@ impl TryFrom<&Expr> for SymbolicExpr {
 
     fn try_from(expr: &Expr) -> Result<Self, Self::Error> {
         match expr {
-            Expr::Number(value) => Ok(Self::number(*value)),
+            Expr::Number(value) => Ok(Self::number(value.to_number().to_f64())),
             Expr::Variable(name) => Ok(Self::symbol(name.clone())),
             Expr::Unary { op, rhs } => Ok(unary(*op, Self::try_from(rhs.as_ref())?)),
             Expr::Binary { op, lhs, rhs } => Ok(binary(

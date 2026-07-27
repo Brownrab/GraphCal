@@ -22,8 +22,12 @@ license = "MIT OR Apache-2.0"
 [workspace.dependencies]
 eframe = "0.35.0"
 egui_plot = "0.36.0"
+num-bigint = { version = "0.4", features = ["serde"] }
+num-rational = { version = "0.4", features = ["serde"] }
+num-traits = "0.2"
 serde = { version = "1.0.228", features = ["derive"] }
 thiserror = "2.0.18"
+bigdecimal = { version = "0.4", features = ["serde"] }
 
 graphcalc-core = { path = "crates/core" }
 graphcalc-numerics = { path = "crates/numerics" }

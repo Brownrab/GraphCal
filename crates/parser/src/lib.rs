@@ -7,6 +7,7 @@ use std::collections::HashSet;
 
 use graphcalc_ast::{AssignmentTarget, BinaryOp, Expr, UnaryOp};
 use graphcalc_lexer::{LexError, Token, TokenKind, lex};
+use graphcalc_numerics::{LiteralParseError, NumericLiteral};
 use thiserror::Error;
 
 const ADD_LBP: u8 = 10;
@@ -49,6 +50,9 @@ pub enum ParseError {
     /// A function definition repeated a parameter name.
     #[error("duplicate function parameter `{0}`")]
     DuplicateParameter(String),
+    /// A numeric literal could not be parsed.
+    #[error(transparent)]
+    InvalidNumber(#[from] LiteralParseError),
 }
 
 /// Parses a source string into an expression tree.
@@ -233,7 +237,9 @@ impl Parser {
             .clone();
 
         match token.kind {
-            TokenKind::Number(value) => Ok(Expr::Number(value)),
+            TokenKind::Number(text) => NumericLiteral::parse(&text)
+                .map(Expr::Number)
+                .map_err(Into::into),
             TokenKind::Identifier(name) => self.parse_identifier(name),
             TokenKind::Plus => {
                 let rhs = self.parse_bp(PREFIX_RBP)?;

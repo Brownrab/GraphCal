@@ -9,4 +9,5 @@ graphcalc-ast.workspace = true
 graphcalc-evaluator.workspace = true
 
 [dev-dependencies]
+graphcalc-numerics.workspace = true
 graphcalc-parser.workspace = true

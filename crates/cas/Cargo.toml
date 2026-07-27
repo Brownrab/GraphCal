@@ -6,6 +6,10 @@ license.workspace = true
 
 [dependencies]
 graphcalc-ast.workspace = true
+graphcalc-core.workspace = true
+graphcalc-numerics.workspace = true
+num-rational.workspace = true
+num-traits.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 

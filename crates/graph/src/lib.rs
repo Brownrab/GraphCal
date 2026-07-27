@@ -206,11 +206,12 @@ pub fn sample_cartesian(
 /// use graphcalc_ast::{BinaryOp, Expr};
 /// use graphcalc_evaluator::EvalContext;
 /// use graphcalc_graph::derivative_at;
+/// use graphcalc_numerics::NumericLiteral;
 ///
 /// let expr = Expr::Binary {
 ///     op: BinaryOp::Pow,
 ///     lhs: Expr::Variable("x".to_owned()).boxed(),
-///     rhs: Expr::Number(2.0).boxed(),
+///     rhs: Expr::Number(NumericLiteral::parse("2").unwrap()).boxed(),
 /// };
 /// let slope = derivative_at(&expr, &EvalContext::new(), "x", 3.0, 1e-5).unwrap();
 /// assert!((slope - 6.0).abs() < 1e-4);

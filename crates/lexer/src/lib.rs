@@ -3,6 +3,7 @@
 //! The lexer converts source text into tokens only. It does not infer
 //! precedence, insert implicit multiplication, or evaluate constants.
 
+use graphcalc_numerics::NumericLiteral;
 use thiserror::Error;
 
 /// A lexical token with a character span in the original source.
@@ -19,8 +20,8 @@ pub struct Token {
 /// Token kinds emitted by the expression lexer.
 #[derive(Debug, Clone, PartialEq)]
 pub enum TokenKind {
-    /// A real numeric literal.
-    Number(f64),
+    /// A numeric literal as source text.
+    Number(String),
     /// An identifier, function name, variable name, or symbolic constant.
     Identifier(String),
     /// `+`
@@ -76,7 +77,7 @@ pub enum LexError {
 /// use graphcalc_lexer::{lex, TokenKind};
 ///
 /// let tokens = lex("2pi + sin(x)").unwrap();
-/// assert!(matches!(tokens[0].kind, TokenKind::Number(2.0)));
+/// assert!(matches!(&tokens[0].kind, TokenKind::Number(text) if text == "2"));
 /// assert!(matches!(tokens[1].kind, TokenKind::Identifier(_)));
 /// ```
 pub fn lex(source: &str) -> Result<Vec<Token>, LexError> {
@@ -96,11 +97,11 @@ pub fn lex(source: &str) -> Result<Vec<Token>, LexError> {
             let start = i;
             i = scan_number(&chars, i);
             let text: String = chars[start..i].iter().collect();
-            let value = text
-                .parse::<f64>()
-                .map_err(|_| LexError::InvalidNumber { text, start })?;
+            if text.is_empty() || !is_valid_number_text(&text) {
+                return Err(LexError::InvalidNumber { text, start });
+            }
             tokens.push(Token {
-                kind: TokenKind::Number(value),
+                kind: TokenKind::Number(text),
                 start,
                 end: i,
             });
@@ -165,6 +166,10 @@ pub fn lex(source: &str) -> Result<Vec<Token>, LexError> {
     Ok(tokens)
 }
 
+fn is_valid_number_text(text: &str) -> bool {
+    NumericLiteral::parse(text).is_ok()
+}
+
 fn starts_number(chars: &[char], index: usize) -> bool {
     chars[index].is_ascii_digit()
         || (chars[index] == '.'
@@ -222,7 +227,7 @@ mod tests {
         let tokens = lex("2e").unwrap();
 
         assert_eq!(tokens.len(), 2);
-        assert!(matches!(tokens[0].kind, TokenKind::Number(2.0)));
+        assert!(matches!(&tokens[0].kind, TokenKind::Number(text) if text == "2"));
         assert_eq!(tokens[1].kind, TokenKind::Identifier("e".to_owned()));
     }
 
@@ -231,7 +236,7 @@ mod tests {
         let tokens = lex("1.25e-3").unwrap();
 
         assert_eq!(tokens.len(), 1);
-        assert!(matches!(tokens[0].kind, TokenKind::Number(value) if value == 0.00125));
+        assert!(matches!(&tokens[0].kind, TokenKind::Number(text) if text == "1.25e-3"));
     }
 
     #[test]
