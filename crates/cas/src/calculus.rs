@@ -47,6 +47,24 @@ pub fn integrate_basic(expr: &SymbolicExpr, variable: &str) -> Result<SymbolicEx
     Ok(simplify(&integrate_inner(expr, variable)?))
 }
 
+/// Integrates an expression using advanced techniques (u-substitution, integration by parts, etc).
+///
+/// # Errors
+///
+/// Returns an error when no rule is applicable.
+///
+/// # Examples
+///
+/// ```
+/// use graphcalc_cas::{integrate_advanced, SymbolicExpr};
+///
+/// let integral = integrate_advanced(&SymbolicExpr::symbol("x"), "x").unwrap();
+/// assert_eq!(integral.to_string(), "x^2/2");
+/// ```
+pub fn integrate_advanced(expr: &SymbolicExpr, variable: &str) -> Result<SymbolicExpr, CasError> {
+    integrate_advanced_inner(expr, variable)
+}
+
 /// Computes a basic direct-substitution limit.
 ///
 /// # Errors
@@ -400,6 +418,249 @@ fn reject_obvious_zero_division(expr: &SymbolicExpr) -> Result<(), CasError> {
         }
         SymbolicExpr::Number(_) | SymbolicExpr::Symbol(_) => Ok(()),
     }
+}
+
+/// Advanced integration attempts u-substitution, integration by parts, and other techniques.
+fn integrate_advanced_inner(expr: &SymbolicExpr, variable: &str) -> Result<SymbolicExpr, CasError> {
+    // First try basic integration
+    if let Ok(result) = integrate_inner(expr, variable) {
+        return Ok(simplify(&result));
+    }
+
+    // Try u-substitution for composed functions
+    if let Ok(result) = try_u_substitution(expr, variable) {
+        return Ok(simplify(&result));
+    }
+
+    // Try integration by parts for products
+    if let Ok(result) = try_integration_by_parts(expr, variable) {
+        return Ok(simplify(&result));
+    }
+
+    // Try partial fractions for rational functions
+    if let Ok(result) = try_partial_fractions(expr, variable) {
+        return Ok(simplify(&result));
+    }
+
+    // If all else fails, return the original error
+    integrate_inner(expr, variable).map(|r| simplify(&r))
+}
+
+/// Detects and applies u-substitution for expressions like ∫sin(2x)dx or ∫x*e^(x^2)dx.
+fn try_u_substitution(expr: &SymbolicExpr, variable: &str) -> Result<SymbolicExpr, CasError> {
+    // Pattern: f(g(x)) * g'(x) => ∫f(u)du where u = g(x)
+    
+    // Check if expr is a product
+    if let SymbolicExpr::Binary {
+        op: graphcalc_ast::BinaryOp::Mul,
+        lhs,
+        rhs,
+    } = expr
+    {
+        // Try u = lhs, check if rhs is derivative of lhs
+        if let Ok(deriv_lhs) = differentiate_inner(lhs, variable) {
+            if simplified_equal(&deriv_lhs, rhs) {
+                // We found: f'(g(x)) * g(x), integrate f'(g(x))
+                if let Ok(antideriv) = integrate_inner(lhs, variable) {
+                    return Ok(antideriv);
+                }
+            }
+        }
+        
+        // Try u = rhs, check if lhs is derivative of rhs
+        if let Ok(deriv_rhs) = differentiate_inner(rhs, variable) {
+            if simplified_equal(&deriv_rhs, lhs) {
+                if let Ok(antideriv) = integrate_inner(rhs, variable) {
+                    return Ok(antideriv);
+                }
+            }
+        }
+    }
+
+    // Pattern: f(g(x)) where we can detect g(x) and f
+    if let SymbolicExpr::FunctionCall { name, args } = expr {
+        if args.len() == 1 {
+            let arg = &args[0];
+            if let Ok(d_arg) = differentiate_inner(arg, variable) {
+                // Check if this is a standard form we can integrate
+                if let Ok(basic_result) = integrate_basic_composition(name, arg, &d_arg) {
+                    return Ok(basic_result);
+                }
+            }
+        }
+    }
+
+    Err(CasError::UnsupportedOperation(
+        "u-substitution not applicable".to_owned(),
+    ))
+}
+
+/// Checks if two simplified expressions are equal.
+fn simplified_equal(lhs: &SymbolicExpr, rhs: &SymbolicExpr) -> bool {
+    let lhs_simplified = simplify(lhs);
+    let rhs_simplified = simplify(rhs);
+    lhs_simplified == rhs_simplified
+}
+
+/// Integrates composed functions like sin(u), exp(u), etc. after u-substitution.
+fn integrate_basic_composition(
+    function: &str,
+    argument: &SymbolicExpr,
+    d_argument: &SymbolicExpr,
+) -> Result<SymbolicExpr, CasError> {
+    // For ∫f(g(x))*g'(x)dx, we integrate as if it were ∫f(u)du
+    let base_integral = match function {
+        "sin" => neg(SymbolicExpr::call("cos", vec![argument.clone()])),
+        "cos" => SymbolicExpr::call("sin", vec![argument.clone()]),
+        "tan" => neg(SymbolicExpr::call("ln", vec![
+            SymbolicExpr::call("abs", vec![SymbolicExpr::call("cos", vec![argument.clone()])])
+        ])),
+        "exp" => SymbolicExpr::call("exp", vec![argument.clone()]),
+        "ln" => sub(
+            mul(argument.clone(), SymbolicExpr::call("ln", vec![argument.clone()])),
+            argument.clone()
+        ),
+        "sqrt" => mul(
+            SymbolicExpr::number(2.0 / 3.0),
+            pow(argument.clone(), SymbolicExpr::number(1.5))
+        ),
+        _ => return Err(CasError::UnsupportedOperation(format!("composition integral for {}", function))),
+    };
+
+    // Multiply by the derivative of the inner function (chain rule compensation)
+    // But only if d_argument is not 1
+    if let Some(val) = d_argument.as_number() {
+        if (val - 1.0).abs() < 1e-12 {
+            return Ok(base_integral);
+        }
+    }
+    
+    // For more complex derivatives, we divide by the derivative (change of variables)
+    Ok(div(base_integral, d_argument.clone()))
+}
+
+/// Attempts integration by parts: ∫u dv = u*v - ∫v du.
+fn try_integration_by_parts(expr: &SymbolicExpr, variable: &str) -> Result<SymbolicExpr, CasError> {
+    // Pattern: u * v' where we choose u and v'
+    if let SymbolicExpr::Binary {
+        op: graphcalc_ast::BinaryOp::Mul,
+        lhs,
+        rhs,
+    } = expr
+    {
+        // Try u = lhs (polynomial/logarithm), dv = rhs
+        if should_be_u(lhs) && rhs.contains_symbol(variable) {
+            if let (Ok(du), Ok(v)) = (differentiate_inner(lhs, variable), integrate_inner(rhs, variable)) {
+                let uv = mul(lhs.as_ref().clone(), v.clone());
+                let v_du = mul(v, du);
+                if let Ok(integral_v_du) = integrate_inner(&v_du, variable) {
+                    return Ok(sub(uv, integral_v_du));
+                }
+            }
+        }
+
+        // Try u = rhs, dv = lhs
+        if should_be_u(rhs) && lhs.contains_symbol(variable) {
+            if let (Ok(du), Ok(v)) = (differentiate_inner(rhs, variable), integrate_inner(lhs, variable)) {
+                let uv = mul(rhs.as_ref().clone(), v.clone());
+                let v_du = mul(v, du);
+                if let Ok(integral_v_du) = integrate_inner(&v_du, variable) {
+                    return Ok(sub(uv, integral_v_du));
+                }
+            }
+        }
+    }
+
+    Err(CasError::UnsupportedOperation(
+        "integration by parts not applicable".to_owned(),
+    ))
+}
+
+/// Determines if an expression should be chosen as 'u' in integration by parts.
+/// Prefers: polynomials, logarithms, inverse trig, then everything else.
+fn should_be_u(expr: &SymbolicExpr) -> bool {
+    match expr {
+        SymbolicExpr::Symbol(_) => true,
+        SymbolicExpr::FunctionCall { name, .. } => {
+            matches!(name.as_str(), "ln" | "log" | "asin" | "acos" | "atan")
+        }
+        SymbolicExpr::Binary { .. } => true,
+        _ => false,
+    }
+}
+
+/// Attempts integration via partial fraction decomposition for rational functions.
+fn try_partial_fractions(expr: &SymbolicExpr, variable: &str) -> Result<SymbolicExpr, CasError> {
+    // Pattern: P(x)/Q(x) where P and Q are polynomials
+    if let SymbolicExpr::Binary {
+        op: graphcalc_ast::BinaryOp::Div,
+        lhs,
+        rhs,
+    } = expr
+    {
+        // Try to decompose into simpler fractions
+        // For now, handle simple cases like 1/(ax+b)
+        if lhs.as_number() == Some(1.0) {
+            // Check if rhs is (ax + b)
+            return handle_simple_rational(rhs, variable);
+        }
+    }
+
+    Err(CasError::UnsupportedOperation(
+        "partial fractions not applicable".to_owned(),
+    ))
+}
+
+/// Handles ∫1/(ax+b)dx = (1/a)*ln|ax+b| + C.
+fn handle_simple_rational(denominator: &SymbolicExpr, variable: &str) -> Result<SymbolicExpr, CasError> {
+    if let SymbolicExpr::Binary {
+        op: graphcalc_ast::BinaryOp::Mul,
+        lhs: coeff,
+        rhs: sym,
+    } = denominator
+    {
+        if coeff.as_number().is_some() && matches!(sym.as_ref(), SymbolicExpr::Symbol(name) if name == variable) {
+            // Pattern: a*x
+            let a = coeff.as_number().unwrap_or(1.0);
+            return Ok(div(
+                SymbolicExpr::call(
+                    "ln",
+                    vec![SymbolicExpr::call("abs", vec![denominator.clone()])],
+                ),
+                SymbolicExpr::number(a),
+            ));
+        }
+    }
+
+    if let SymbolicExpr::Binary {
+        op: graphcalc_ast::BinaryOp::Add,
+        lhs,
+        rhs: _,
+    } = denominator
+    {
+        if let SymbolicExpr::Binary {
+            op: graphcalc_ast::BinaryOp::Mul,
+            lhs: coeff,
+            rhs: sym,
+        } = lhs.as_ref()
+        {
+            if coeff.as_number().is_some() && matches!(sym.as_ref(), SymbolicExpr::Symbol(name) if name == variable) {
+                // Pattern: a*x + b
+                let a = coeff.as_number().unwrap_or(1.0);
+                return Ok(div(
+                    SymbolicExpr::call(
+                        "ln",
+                        vec![SymbolicExpr::call("abs", vec![denominator.clone()])],
+                    ),
+                    SymbolicExpr::number(a),
+                ));
+            }
+        }
+    }
+
+    Err(CasError::UnsupportedOperation(
+        "simple rational integral not matched".to_owned(),
+    ))
 }
 
 fn factorial(n: usize) -> f64 {
