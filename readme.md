@@ -326,3 +326,44 @@ Not yet complete:
 - numerical methods for degree 5+ polynomials and transcendental equations
 - spreadsheet, notebook, plugin, physics, chemistry, and units modules
 - export formats such as SVG, PNG, PDF, LaTeX
+
+## Next Development Direction
+
+Development will proceed in small, testable increments. The priority is to make
+the existing calculator, graphing, and CAS layers reliable before adding large
+new product areas.
+
+1. **Complete exact numeric integration**
+   - Use one consistent numeric contract across lexer, parser, evaluator, and CAS.
+   - Define conversion and display rules for integers, rationals, decimals, and
+     floating-point values.
+   - Add property tests for arithmetic, parsing, simplification, and formatting.
+
+2. **Add numerical methods**
+   - Introduce a dedicated numerical-methods layer for Newton, bisection, secant,
+     Brent, numerical integration, and optimization.
+   - Use it for degree 5+ polynomial roots and transcendental equations.
+   - Return convergence status, iteration count, residual, and useful error
+     diagnostics instead of silently returning approximate values.
+
+3. **Strengthen graph and CAS integration**
+   - Share sampling, root-finding, derivative, and integral results between the
+     graph and CAS layers.
+   - Add domain-aware handling for discontinuities, poles, and unsupported
+     symbolic forms.
+   - Improve GUI feedback for approximate versus exact results.
+
+4. **Build linear algebra foundations**
+   - Add matrices and vectors in a separate crate with determinant, inverse,
+     Gaussian elimination, rank, and linear-system solving.
+   - Add focused unit, property, and numerical-stability tests before GUI work.
+
+5. **Expand user workflows**
+   - Add workspace persistence and import/export first.
+   - Then implement notebook and spreadsheet capabilities on top of stable
+     expression, numeric, graph, and geometry APIs.
+
+Each phase must keep `cargo fmt`, `cargo test --workspace`, and
+`cargo clippy --workspace --all-targets -- -D warnings` passing. New public APIs require
+documentation and tests; unsupported mathematical cases must produce explicit
+errors.

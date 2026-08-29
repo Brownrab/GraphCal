@@ -1048,6 +1048,53 @@ Every major algorithm should include references to papers or textbooks when appl
 
 ---
 
+# Next Development Direction
+
+The next work should consolidate the existing numeric, CAS, graph, and geometry
+layers before starting the larger spreadsheet, notebook, physics, chemistry, or
+plugin initiatives. Work should be delivered in the following order:
+
+1. **Exact numeric contract**
+   - Complete the behavior of integer, big integer, rational, decimal, and real
+     values across all parser and evaluator boundaries.
+   - Define when operations remain exact and when they intentionally become
+     approximate.
+   - Keep formatting separate from arithmetic and test both independently.
+
+2. **Numerical methods crate or module**
+   - Implement Newton, bisection, secant, Brent, numerical integration, and
+     optimization behind reusable APIs.
+   - Every solver must expose convergence, iteration, residual, and failure
+     information.
+   - Integrate these APIs into degree 5+ polynomial and transcendental solving.
+
+3. **Cross-layer graph/CAS behavior**
+   - Reuse numerical methods for graph roots, extrema, intersections, and area.
+   - Preserve exact symbolic results where possible and label approximations in
+     the CLI and GUI.
+   - Add explicit domain and discontinuity handling.
+
+4. **Linear algebra foundation**
+   - Create a focused matrix/vector API with Gaussian elimination, RREF,
+     determinant, inverse, rank, and linear-system solving.
+   - Add property tests and numerical-stability tests before adding UI panels.
+
+5. **Persistence and document workflows**
+   - Define a versioned `.graphcalc` workspace format and migration policy.
+   - Add import/export and autosave before implementing notebook and spreadsheet
+     documents.
+
+## Delivery Rules for the Roadmap
+
+- Keep each phase independently buildable and reviewable.
+- Do not add GUI features before the underlying library API is testable.
+- Do not silently coerce exact values to floating point; make the conversion
+  explicit at numerical boundaries.
+- Add unit tests for algorithms, property tests for arithmetic and parsers, and
+  integration tests for CLI/GUI-facing workflows.
+- A phase is complete only when formatting, Clippy with warnings denied, the
+  full workspace test suite, and relevant documentation all pass.
+
 # Long-Term Vision
 
 GraphCalc should evolve into a professional mathematical platform suitable for education, engineering, and scientific computing.
