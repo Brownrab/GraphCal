@@ -467,7 +467,7 @@ pub fn find_extrema(
     for index in 0..samples {
         let x = viewport.x_min + index as f64 * step;
         let derivative = derivative_at(expr, context, variable, x, derivative_step).ok();
-        let Some(derivative) = derivative.filter(|value| value.is_finite()) else {
+        let Some(derivative) = derivative.filter(|&value| value.is_finite()) else {
             previous = None;
             continue;
         };
