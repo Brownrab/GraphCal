@@ -183,7 +183,10 @@ fn scan_number(chars: &[char], mut index: usize) -> usize {
         index += 1;
     }
 
-    if chars.get(index) == Some(&'.') {
+    if chars.get(index) == Some(&'.')
+        || (chars.get(index) == Some(&'/')
+            && chars.get(index + 1).is_some_and(|ch| ch.is_ascii_digit()))
+    {
         index += 1;
         while index < chars.len() && chars[index].is_ascii_digit() {
             index += 1;
@@ -205,6 +208,10 @@ fn scan_number(chars: &[char], mut index: usize) -> usize {
         } else {
             index = exponent;
         }
+    }
+
+    if matches!(chars.get(index), Some('m' | 'M')) {
+        index += 1;
     }
 
     index
@@ -244,5 +251,31 @@ mod tests {
         let tokens = lex("√(9)").unwrap();
 
         assert_eq!(tokens[0].kind, TokenKind::Identifier("sqrt".to_owned()));
+    }
+
+    #[test]
+    fn lexes_fraction_literals() {
+        let tokens = lex("1/3").unwrap();
+        assert_eq!(tokens.len(), 1);
+        assert!(matches!(&tokens[0].kind, TokenKind::Number(text) if text == "1/3"));
+
+        let tokens_spaced = lex("1 / 3").unwrap();
+        assert_eq!(tokens_spaced.len(), 3);
+        assert!(matches!(&tokens_spaced[0].kind, TokenKind::Number(text) if text == "1"));
+        assert!(matches!(&tokens_spaced[1].kind, TokenKind::Slash));
+        assert!(matches!(&tokens_spaced[2].kind, TokenKind::Number(text) if text == "3"));
+
+        let tokens_expr = lex("1/x").unwrap();
+        assert_eq!(tokens_expr.len(), 3);
+        assert!(matches!(&tokens_expr[0].kind, TokenKind::Number(text) if text == "1"));
+        assert!(matches!(&tokens_expr[1].kind, TokenKind::Slash));
+        assert!(matches!(&tokens_expr[2].kind, TokenKind::Identifier(name) if name == "x"));
+    }
+
+    #[test]
+    fn lexes_bigdecimal_suffix() {
+        let tokens = lex("12.34m").unwrap();
+        assert_eq!(tokens.len(), 1);
+        assert!(matches!(&tokens[0].kind, TokenKind::Number(text) if text == "12.34m"));
     }
 }

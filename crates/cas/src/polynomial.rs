@@ -1,14 +1,16 @@
 use std::collections::BTreeMap;
 
 use graphcalc_ast::BinaryOp;
+use num_rational::BigRational;
+use num_traits::{One, Signed, ToPrimitive, Zero};
 
 use crate::expr::{CasError, SymbolicExpr, add, approx_zero, is_integer, mul, pow, sub};
 use crate::simplify::{expand, simplify};
 
-/// A sparse univariate polynomial with `f64` coefficients.
+/// A sparse univariate polynomial with exact rational coefficients.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Polynomial {
-    coefficients: BTreeMap<usize, f64>,
+    coefficients: BTreeMap<usize, BigRational>,
 }
 
 impl Polynomial {
@@ -46,7 +48,7 @@ impl Polynomial {
         self.coefficients
             .iter()
             .rev()
-            .find_map(|(degree, coefficient)| (!approx_zero(*coefficient)).then_some(*degree))
+            .find_map(|(degree, coefficient)| (!approx_zero(coefficient)).then_some(*degree))
     }
 
     /// Creates the zero polynomial.
@@ -75,12 +77,12 @@ impl Polynomial {
     /// assert!(Polynomial::zero().coefficients().is_empty());
     /// ```
     #[must_use]
-    pub fn coefficients(&self) -> &BTreeMap<usize, f64> {
+    pub fn coefficients(&self) -> &BTreeMap<usize, BigRational> {
         &self.coefficients
     }
 
-    fn constant(value: f64) -> Self {
-        if approx_zero(value) {
+    fn constant(value: BigRational) -> Self {
+        if approx_zero(&value) {
             Self::zero()
         } else {
             Self {
@@ -91,38 +93,51 @@ impl Polynomial {
 
     fn variable() -> Self {
         Self {
-            coefficients: BTreeMap::from([(1, 1.0)]),
+            coefficients: BTreeMap::from([(1, BigRational::one())]),
         }
     }
 
-    fn coefficient(&self, degree: usize) -> f64 {
-        self.coefficients.get(&degree).copied().unwrap_or(0.0)
+    fn coefficient(&self, degree: usize) -> BigRational {
+        self.coefficients
+            .get(&degree)
+            .cloned()
+            .unwrap_or_else(Zero::zero)
     }
 
-    fn add(&self, rhs: &Self) -> Self {
+    fn poly_add(&self, rhs: &Self) -> Self {
         let mut result = self.clone();
         for (degree, coefficient) in &rhs.coefficients {
-            *result.coefficients.entry(*degree).or_insert(0.0) += coefficient;
+            let entry = result
+                .coefficients
+                .entry(*degree)
+                .or_insert_with(Zero::zero);
+            *entry = entry.clone() + coefficient;
         }
         result.trim();
         result
     }
 
-    fn sub(&self, rhs: &Self) -> Self {
+    fn poly_sub(&self, rhs: &Self) -> Self {
         let mut result = self.clone();
         for (degree, coefficient) in &rhs.coefficients {
-            *result.coefficients.entry(*degree).or_insert(0.0) -= coefficient;
+            let entry = result
+                .coefficients
+                .entry(*degree)
+                .or_insert_with(Zero::zero);
+            *entry = entry.clone() - coefficient;
         }
         result.trim();
         result
     }
 
-    fn mul(&self, rhs: &Self) -> Self {
-        let mut coefficients = BTreeMap::new();
+    fn poly_mul(&self, rhs: &Self) -> Self {
+        let mut coefficients: BTreeMap<usize, BigRational> = BTreeMap::new();
         for (lhs_degree, lhs_coeff) in &self.coefficients {
             for (rhs_degree, rhs_coeff) in &rhs.coefficients {
-                *coefficients.entry(lhs_degree + rhs_degree).or_insert(0.0) +=
-                    lhs_coeff * rhs_coeff;
+                let entry = coefficients
+                    .entry(lhs_degree + rhs_degree)
+                    .or_insert_with(Zero::zero);
+                *entry = entry.clone() + lhs_coeff * rhs_coeff;
             }
         }
         let mut result = Self { coefficients };
@@ -130,37 +145,40 @@ impl Polynomial {
         result
     }
 
-    fn scale(&self, factor: f64) -> Self {
+    fn scale(&self, factor: &BigRational) -> Self {
+        if approx_zero(factor) {
+            return Self::zero();
+        }
         let mut result = self.clone();
         for coefficient in result.coefficients.values_mut() {
-            *coefficient *= factor;
+            *coefficient = coefficient.clone() * factor;
         }
         result.trim();
         result
     }
 
-    fn pow(&self, exponent: usize) -> Self {
-        let mut result = Self::constant(1.0);
+    fn poly_pow(&self, exponent: usize) -> Self {
+        let mut result = Self::constant(BigRational::one());
         for _ in 0..exponent {
-            result = result.mul(self);
+            result = result.poly_mul(self);
         }
         result
     }
 
     fn trim(&mut self) {
         self.coefficients
-            .retain(|_, coefficient| !approx_zero(*coefficient));
+            .retain(|_, coefficient| !approx_zero(coefficient));
     }
 
     fn to_expression(&self, variable: &str) -> SymbolicExpr {
         let Some(degree) = self.degree() else {
-            return SymbolicExpr::number(0.0);
+            return SymbolicExpr::rational(BigRational::zero());
         };
 
-        let mut result = SymbolicExpr::number(0.0);
+        let mut result = SymbolicExpr::rational(BigRational::zero());
         for power_value in (0..=degree).rev() {
             let coefficient = self.coefficient(power_value);
-            if approx_zero(coefficient) {
+            if approx_zero(&coefficient) {
                 continue;
             }
 
@@ -207,7 +225,11 @@ pub fn solve_polynomial_zero(expr: &SymbolicExpr, variable: &str) -> Result<Vec<
     let polynomial = Polynomial::from_expression(expr, variable)?;
     let roots = match polynomial.degree() {
         None | Some(0) => Vec::new(),
-        Some(1) => vec![-polynomial.coefficient(0) / polynomial.coefficient(1)],
+        Some(1) => {
+            let c0 = polynomial.coefficient(0).to_f64().unwrap_or(0.0);
+            let c1 = polynomial.coefficient(1).to_f64().unwrap_or(1.0);
+            vec![-c0 / c1]
+        }
         Some(2) => solve_quadratic(&polynomial)?,
         Some(degree) => {
             return Err(CasError::UnsupportedOperation(format!(
@@ -235,11 +257,11 @@ pub fn solve_polynomial_zero(expr: &SymbolicExpr, variable: &str) -> Result<Vec<
 pub fn factor_polynomial(expr: &SymbolicExpr, variable: &str) -> Result<SymbolicExpr, CasError> {
     let polynomial = Polynomial::from_expression(expr, variable)?;
     let Some(degree) = polynomial.degree() else {
-        return Ok(SymbolicExpr::number(0.0));
+        return Ok(SymbolicExpr::rational(BigRational::zero()));
     };
 
     if degree == 0 {
-        return Ok(SymbolicExpr::number(polynomial.coefficient(0)));
+        return Ok(SymbolicExpr::rational(polynomial.coefficient(0)));
     }
 
     let leading = polynomial.coefficient(degree);
@@ -248,16 +270,20 @@ pub fn factor_polynomial(expr: &SymbolicExpr, variable: &str) -> Result<Symbolic
         return Ok(polynomial.to_expression(variable));
     }
 
-    let mut result = if (leading - 1.0).abs() <= 1e-12 {
-        SymbolicExpr::number(1.0)
+    let mut result = if leading == BigRational::one() {
+        SymbolicExpr::rational(BigRational::one())
     } else {
-        SymbolicExpr::number(leading)
+        SymbolicExpr::rational(leading)
     };
 
     for root in roots {
+        let root_rational = BigRational::from_float(root).unwrap_or_else(Zero::zero);
         result = mul(
             result,
-            sub(SymbolicExpr::symbol(variable), SymbolicExpr::number(root)),
+            sub(
+                SymbolicExpr::symbol(variable),
+                SymbolicExpr::rational(root_rational),
+            ),
         );
     }
 
@@ -266,7 +292,7 @@ pub fn factor_polynomial(expr: &SymbolicExpr, variable: &str) -> Result<Symbolic
 
 fn polynomial_from_expr(expr: &SymbolicExpr, variable: &str) -> Result<Polynomial, CasError> {
     match expr {
-        SymbolicExpr::Number(value) => Ok(Polynomial::constant(*value)),
+        SymbolicExpr::Number(value) => Ok(Polynomial::constant(value.clone())),
         SymbolicExpr::Symbol(name) if name == variable => Ok(Polynomial::variable()),
         SymbolicExpr::Symbol(_) => Err(CasError::NotPolynomial(variable.to_owned())),
         SymbolicExpr::Unary {
@@ -276,7 +302,7 @@ fn polynomial_from_expr(expr: &SymbolicExpr, variable: &str) -> Result<Polynomia
         SymbolicExpr::Unary {
             op: graphcalc_ast::UnaryOp::Neg,
             rhs,
-        } => Ok(polynomial_from_expr(rhs, variable)?.scale(-1.0)),
+        } => Ok(polynomial_from_expr(rhs, variable)?.scale(&-BigRational::one())),
         SymbolicExpr::Binary { op, lhs, rhs } => polynomial_from_binary(*op, lhs, rhs, variable),
         SymbolicExpr::Factorial { .. } | SymbolicExpr::FunctionCall { .. } => {
             Err(CasError::NotPolynomial(variable.to_owned()))
@@ -291,42 +317,44 @@ fn polynomial_from_binary(
     variable: &str,
 ) -> Result<Polynomial, CasError> {
     match op {
-        BinaryOp::Add => {
-            Ok(polynomial_from_expr(lhs, variable)?.add(&polynomial_from_expr(rhs, variable)?))
-        }
-        BinaryOp::Sub => {
-            Ok(polynomial_from_expr(lhs, variable)?.sub(&polynomial_from_expr(rhs, variable)?))
-        }
-        BinaryOp::Mul => {
-            Ok(polynomial_from_expr(lhs, variable)?.mul(&polynomial_from_expr(rhs, variable)?))
-        }
+        BinaryOp::Add => Ok(
+            polynomial_from_expr(lhs, variable)?.poly_add(&polynomial_from_expr(rhs, variable)?)
+        ),
+        BinaryOp::Sub => Ok(
+            polynomial_from_expr(lhs, variable)?.poly_sub(&polynomial_from_expr(rhs, variable)?)
+        ),
+        BinaryOp::Mul => Ok(
+            polynomial_from_expr(lhs, variable)?.poly_mul(&polynomial_from_expr(rhs, variable)?)
+        ),
         BinaryOp::Div => {
             let denominator = polynomial_from_expr(rhs, variable)?;
             if denominator.degree().is_some_and(|degree| degree > 0) {
                 return Err(CasError::NotPolynomial(variable.to_owned()));
             }
             let divisor = denominator.coefficient(0);
-            if approx_zero(divisor) {
+            if approx_zero(&divisor) {
                 return Err(CasError::DivisionByZero);
             }
-            Ok(polynomial_from_expr(lhs, variable)?.scale(1.0 / divisor))
+            let inverse = BigRational::one() / divisor;
+            Ok(polynomial_from_expr(lhs, variable)?.scale(&inverse))
         }
         BinaryOp::Pow => {
             let Some(exponent) = rhs.as_number() else {
                 return Err(CasError::NotPolynomial(variable.to_owned()));
             };
-            if exponent < 0.0 || !is_integer(exponent) {
+            if exponent.is_negative() || !is_integer(exponent) {
                 return Err(CasError::NotPolynomial(variable.to_owned()));
             }
-            Ok(polynomial_from_expr(lhs, variable)?.pow(exponent.round() as usize))
+            let exp_usize = exponent.numer().to_usize().unwrap_or(0);
+            Ok(polynomial_from_expr(lhs, variable)?.poly_pow(exp_usize))
         }
         BinaryOp::Rem => Err(CasError::NotPolynomial(variable.to_owned())),
     }
 }
 
-fn polynomial_term(coefficient: f64, degree: usize, variable: &str) -> SymbolicExpr {
+fn polynomial_term(coefficient: BigRational, degree: usize, variable: &str) -> SymbolicExpr {
     if degree == 0 {
-        return SymbolicExpr::number(coefficient);
+        return SymbolicExpr::rational(coefficient);
     }
 
     let variable_expr = if degree == 1 {
@@ -334,29 +362,29 @@ fn polynomial_term(coefficient: f64, degree: usize, variable: &str) -> SymbolicE
     } else {
         pow(
             SymbolicExpr::symbol(variable),
-            SymbolicExpr::number(degree as f64),
+            SymbolicExpr::rational(BigRational::from_integer(degree.into())),
         )
     };
 
-    if (coefficient - 1.0).abs() <= 1e-12 {
+    if coefficient == BigRational::one() {
         variable_expr
-    } else if (coefficient + 1.0).abs() <= 1e-12 {
-        sub(SymbolicExpr::number(0.0), variable_expr)
+    } else if coefficient == -BigRational::one() {
+        sub(SymbolicExpr::rational(BigRational::zero()), variable_expr)
     } else {
-        mul(SymbolicExpr::number(coefficient), variable_expr)
+        mul(SymbolicExpr::rational(coefficient), variable_expr)
     }
 }
 
 fn solve_quadratic(polynomial: &Polynomial) -> Result<Vec<f64>, CasError> {
-    let a = polynomial.coefficient(2);
-    let b = polynomial.coefficient(1);
-    let c = polynomial.coefficient(0);
+    let a = polynomial.coefficient(2).to_f64().unwrap_or(0.0);
+    let b = polynomial.coefficient(1).to_f64().unwrap_or(0.0);
+    let c = polynomial.coefficient(0).to_f64().unwrap_or(0.0);
     let discriminant = b * b - 4.0 * a * c;
 
     if discriminant < -1e-12 {
         return Ok(Vec::new());
     }
-    if approx_zero(discriminant) {
+    if discriminant.abs() <= 1e-12 {
         return Ok(vec![-b / (2.0 * a)]);
     }
 
@@ -370,5 +398,5 @@ fn solve_quadratic(polynomial: &Polynomial) -> Result<Vec<f64>, CasError> {
 }
 
 fn normalize_root(value: f64) -> f64 {
-    if approx_zero(value) { 0.0 } else { value }
+    if value.abs() <= 1e-12 { 0.0 } else { value }
 }

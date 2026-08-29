@@ -2,8 +2,9 @@ use std::collections::HashMap;
 
 use graphcalc_ast::{BinaryOp, UnaryOp};
 
-use crate::expr::{CasError, SymbolicExpr, add, div, is_integer, mul, neg, pow, sub};
+use crate::expr::{CasError, SymbolicExpr, add, approx_zero, div, is_integer, mul, neg, pow, sub};
 use crate::simplify::{require_nonzero, simplify, substitute};
+use num_traits::One;
 
 /// Maximum Taylor polynomial order accepted by the current symbolic engine.
 ///
@@ -99,7 +100,7 @@ pub fn limit(expr: &SymbolicExpr, variable: &str, point: f64) -> Result<Symbolic
 /// use graphcalc_cas::{taylor_series, SymbolicExpr};
 ///
 /// let series = taylor_series(&SymbolicExpr::call("exp", vec![SymbolicExpr::symbol("x")]), "x", 0.0, 2).unwrap();
-/// assert_eq!(series.to_string(), "1 + x + 0.5*x^2");
+/// assert_eq!(series.to_string(), "1 + x + 1/2*x^2");
 /// ```
 pub fn taylor_series(
     expr: &SymbolicExpr,
@@ -191,7 +192,7 @@ fn differentiate_power(
     d_base: SymbolicExpr,
     d_exponent: SymbolicExpr,
 ) -> SymbolicExpr {
-    if let Some(value) = exponent.as_number() {
+    if let Some(value) = exponent.as_f64() {
         return mul(
             mul(
                 SymbolicExpr::number(value),
@@ -253,7 +254,7 @@ fn differentiate_function(
 fn integrate_inner(expr: &SymbolicExpr, variable: &str) -> Result<SymbolicExpr, CasError> {
     match expr {
         SymbolicExpr::Number(value) => Ok(mul(
-            SymbolicExpr::number(*value),
+            SymbolicExpr::rational(value.clone()),
             SymbolicExpr::symbol(variable),
         )),
         SymbolicExpr::Symbol(name) if name == variable => Ok(div(
@@ -336,18 +337,18 @@ fn integrate_power(
         ));
     }
 
-    let Some(power_value) = rhs.as_number() else {
+    let Some(power_value) = rhs.as_number().cloned() else {
         return Err(CasError::UnsupportedOperation(
             "power integral requires numeric exponent".to_owned(),
         ));
     };
-    if !is_integer(power_value) {
+    if !is_integer(&power_value) {
         return Err(CasError::UnsupportedOperation(
             "power integral requires integer exponent".to_owned(),
         ));
     }
 
-    if (power_value + 1.0).abs() <= 1e-12 {
+    if approx_zero(&(power_value.clone() + num_rational::BigRational::one())) {
         Ok(SymbolicExpr::call(
             "ln",
             vec![SymbolicExpr::call(
@@ -356,13 +357,13 @@ fn integrate_power(
             )],
         ))
     } else {
-        let next_power = power_value + 1.0;
+        let next_power = power_value.clone() + num_rational::BigRational::one();
         Ok(div(
             pow(
                 SymbolicExpr::symbol(variable),
-                SymbolicExpr::number(next_power),
+                SymbolicExpr::rational(next_power.clone()),
             ),
-            SymbolicExpr::number(next_power),
+            SymbolicExpr::rational(next_power),
         ))
     }
 }
@@ -449,7 +450,7 @@ fn integrate_advanced_inner(expr: &SymbolicExpr, variable: &str) -> Result<Symbo
 /// Detects and applies u-substitution for expressions like ∫sin(2x)dx or ∫x*e^(x^2)dx.
 fn try_u_substitution(expr: &SymbolicExpr, variable: &str) -> Result<SymbolicExpr, CasError> {
     // Pattern: f(g(x)) * g'(x) => ∫f(u)du where u = g(x)
-    
+
     // Check if expr is a product
     if let SymbolicExpr::Binary {
         op: graphcalc_ast::BinaryOp::Mul,
@@ -458,34 +459,33 @@ fn try_u_substitution(expr: &SymbolicExpr, variable: &str) -> Result<SymbolicExp
     } = expr
     {
         // Try u = lhs, check if rhs is derivative of lhs
-        if let Ok(deriv_lhs) = differentiate_inner(lhs, variable) {
-            if simplified_equal(&deriv_lhs, rhs) {
-                // We found: f'(g(x)) * g(x), integrate f'(g(x))
-                if let Ok(antideriv) = integrate_inner(lhs, variable) {
-                    return Ok(antideriv);
-                }
+        if let Ok(deriv_lhs) = differentiate_inner(lhs, variable)
+            && simplified_equal(&deriv_lhs, rhs)
+        {
+            // We found: f'(g(x)) * g(x), integrate f'(g(x))
+            if let Ok(antideriv) = integrate_inner(lhs, variable) {
+                return Ok(antideriv);
             }
         }
-        
+
         // Try u = rhs, check if lhs is derivative of rhs
-        if let Ok(deriv_rhs) = differentiate_inner(rhs, variable) {
-            if simplified_equal(&deriv_rhs, lhs) {
-                if let Ok(antideriv) = integrate_inner(rhs, variable) {
-                    return Ok(antideriv);
-                }
-            }
+        if let Ok(deriv_rhs) = differentiate_inner(rhs, variable)
+            && simplified_equal(&deriv_rhs, lhs)
+            && let Ok(antideriv) = integrate_inner(rhs, variable)
+        {
+            return Ok(antideriv);
         }
     }
 
     // Pattern: f(g(x)) where we can detect g(x) and f
-    if let SymbolicExpr::FunctionCall { name, args } = expr {
-        if args.len() == 1 {
-            let arg = &args[0];
-            if let Ok(d_arg) = differentiate_inner(arg, variable) {
-                // Check if this is a standard form we can integrate
-                if let Ok(basic_result) = integrate_basic_composition(name, arg, &d_arg) {
-                    return Ok(basic_result);
-                }
+    if let SymbolicExpr::FunctionCall { name, args } = expr
+        && args.len() == 1
+    {
+        let arg = &args[0];
+        if let Ok(d_arg) = differentiate_inner(arg, variable) {
+            // Check if this is a standard form we can integrate
+            if let Ok(basic_result) = integrate_basic_composition(name, arg, &d_arg) {
+                return Ok(basic_result);
             }
         }
     }
@@ -512,29 +512,41 @@ fn integrate_basic_composition(
     let base_integral = match function {
         "sin" => neg(SymbolicExpr::call("cos", vec![argument.clone()])),
         "cos" => SymbolicExpr::call("sin", vec![argument.clone()]),
-        "tan" => neg(SymbolicExpr::call("ln", vec![
-            SymbolicExpr::call("abs", vec![SymbolicExpr::call("cos", vec![argument.clone()])])
-        ])),
+        "tan" => neg(SymbolicExpr::call(
+            "ln",
+            vec![SymbolicExpr::call(
+                "abs",
+                vec![SymbolicExpr::call("cos", vec![argument.clone()])],
+            )],
+        )),
         "exp" => SymbolicExpr::call("exp", vec![argument.clone()]),
         "ln" => sub(
-            mul(argument.clone(), SymbolicExpr::call("ln", vec![argument.clone()])),
-            argument.clone()
+            mul(
+                argument.clone(),
+                SymbolicExpr::call("ln", vec![argument.clone()]),
+            ),
+            argument.clone(),
         ),
         "sqrt" => mul(
             SymbolicExpr::number(2.0 / 3.0),
-            pow(argument.clone(), SymbolicExpr::number(1.5))
+            pow(argument.clone(), SymbolicExpr::number(1.5)),
         ),
-        _ => return Err(CasError::UnsupportedOperation(format!("composition integral for {}", function))),
+        _ => {
+            return Err(CasError::UnsupportedOperation(format!(
+                "composition integral for {}",
+                function
+            )));
+        }
     };
 
     // Multiply by the derivative of the inner function (chain rule compensation)
     // But only if d_argument is not 1
-    if let Some(val) = d_argument.as_number() {
-        if (val - 1.0).abs() < 1e-12 {
-            return Ok(base_integral);
-        }
+    if let Some(val) = d_argument.as_f64()
+        && (val - 1.0).abs() < 1e-12
+    {
+        return Ok(base_integral);
     }
-    
+
     // For more complex derivatives, we divide by the derivative (change of variables)
     Ok(div(base_integral, d_argument.clone()))
 }
@@ -549,24 +561,32 @@ fn try_integration_by_parts(expr: &SymbolicExpr, variable: &str) -> Result<Symbo
     } = expr
     {
         // Try u = lhs (polynomial/logarithm), dv = rhs
-        if should_be_u(lhs) && rhs.contains_symbol(variable) {
-            if let (Ok(du), Ok(v)) = (differentiate_inner(lhs, variable), integrate_inner(rhs, variable)) {
-                let uv = mul(lhs.as_ref().clone(), v.clone());
-                let v_du = mul(v, du);
-                if let Ok(integral_v_du) = integrate_inner(&v_du, variable) {
-                    return Ok(sub(uv, integral_v_du));
-                }
+        if should_be_u(lhs)
+            && rhs.contains_symbol(variable)
+            && let (Ok(du), Ok(v)) = (
+                differentiate_inner(lhs, variable),
+                integrate_inner(rhs, variable),
+            )
+        {
+            let uv = mul(lhs.as_ref().clone(), v.clone());
+            let v_du = mul(v, du);
+            if let Ok(integral_v_du) = integrate_inner(&v_du, variable) {
+                return Ok(sub(uv, integral_v_du));
             }
         }
 
         // Try u = rhs, dv = lhs
-        if should_be_u(rhs) && lhs.contains_symbol(variable) {
-            if let (Ok(du), Ok(v)) = (differentiate_inner(rhs, variable), integrate_inner(lhs, variable)) {
-                let uv = mul(rhs.as_ref().clone(), v.clone());
-                let v_du = mul(v, du);
-                if let Ok(integral_v_du) = integrate_inner(&v_du, variable) {
-                    return Ok(sub(uv, integral_v_du));
-                }
+        if should_be_u(rhs)
+            && lhs.contains_symbol(variable)
+            && let (Ok(du), Ok(v)) = (
+                differentiate_inner(rhs, variable),
+                integrate_inner(lhs, variable),
+            )
+        {
+            let uv = mul(rhs.as_ref().clone(), v.clone());
+            let v_du = mul(v, du);
+            if let Ok(integral_v_du) = integrate_inner(&v_du, variable) {
+                return Ok(sub(uv, integral_v_du));
             }
         }
     }
@@ -600,7 +620,7 @@ fn try_partial_fractions(expr: &SymbolicExpr, variable: &str) -> Result<Symbolic
     {
         // Try to decompose into simpler fractions
         // For now, handle simple cases like 1/(ax+b)
-        if lhs.as_number() == Some(1.0) {
+        if lhs.as_f64() == Some(1.0) {
             // Check if rhs is (ax + b)
             return handle_simple_rational(rhs, variable);
         }
@@ -612,24 +632,27 @@ fn try_partial_fractions(expr: &SymbolicExpr, variable: &str) -> Result<Symbolic
 }
 
 /// Handles ∫1/(ax+b)dx = (1/a)*ln|ax+b| + C.
-fn handle_simple_rational(denominator: &SymbolicExpr, variable: &str) -> Result<SymbolicExpr, CasError> {
+fn handle_simple_rational(
+    denominator: &SymbolicExpr,
+    variable: &str,
+) -> Result<SymbolicExpr, CasError> {
     if let SymbolicExpr::Binary {
         op: graphcalc_ast::BinaryOp::Mul,
         lhs: coeff,
         rhs: sym,
     } = denominator
+        && coeff.as_number().is_some()
+        && matches!(sym.as_ref(), SymbolicExpr::Symbol(name) if name == variable)
     {
-        if coeff.as_number().is_some() && matches!(sym.as_ref(), SymbolicExpr::Symbol(name) if name == variable) {
-            // Pattern: a*x
-            let a = coeff.as_number().unwrap_or(1.0);
-            return Ok(div(
-                SymbolicExpr::call(
-                    "ln",
-                    vec![SymbolicExpr::call("abs", vec![denominator.clone()])],
-                ),
-                SymbolicExpr::number(a),
-            ));
-        }
+        // Pattern: a*x
+        let a = coeff.as_f64().unwrap_or(1.0);
+        return Ok(div(
+            SymbolicExpr::call(
+                "ln",
+                vec![SymbolicExpr::call("abs", vec![denominator.clone()])],
+            ),
+            SymbolicExpr::number(a),
+        ));
     }
 
     if let SymbolicExpr::Binary {
@@ -637,25 +660,23 @@ fn handle_simple_rational(denominator: &SymbolicExpr, variable: &str) -> Result<
         lhs,
         rhs: _,
     } = denominator
-    {
-        if let SymbolicExpr::Binary {
+        && let SymbolicExpr::Binary {
             op: graphcalc_ast::BinaryOp::Mul,
             lhs: coeff,
             rhs: sym,
         } = lhs.as_ref()
-        {
-            if coeff.as_number().is_some() && matches!(sym.as_ref(), SymbolicExpr::Symbol(name) if name == variable) {
-                // Pattern: a*x + b
-                let a = coeff.as_number().unwrap_or(1.0);
-                return Ok(div(
-                    SymbolicExpr::call(
-                        "ln",
-                        vec![SymbolicExpr::call("abs", vec![denominator.clone()])],
-                    ),
-                    SymbolicExpr::number(a),
-                ));
-            }
-        }
+        && coeff.as_f64().is_some()
+        && matches!(sym.as_ref(), SymbolicExpr::Symbol(name) if name == variable)
+    {
+        // Pattern: a*x + b
+        let a = coeff.as_f64().unwrap_or(1.0);
+        return Ok(div(
+            SymbolicExpr::call(
+                "ln",
+                vec![SymbolicExpr::call("abs", vec![denominator.clone()])],
+            ),
+            SymbolicExpr::number(a),
+        ));
     }
 
     Err(CasError::UnsupportedOperation(

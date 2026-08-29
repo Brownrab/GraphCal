@@ -59,8 +59,21 @@ impl NumericLiteral {
             return Err(LiteralParseError::Empty);
         }
 
+        let is_big_decimal = text.ends_with('m') || text.ends_with('M');
+        let text = text.trim_end_matches(['m', 'M']);
+
+        if is_big_decimal {
+            return BigDecimal::from_str(text)
+                .map(NumericLiteral::Decimal)
+                .map_err(|_| LiteralParseError::Invalid(text.to_owned()));
+        }
+
         if text.contains(['e', 'E']) {
             return parse_scientific(text);
+        }
+
+        if text.contains('/') {
+            return parse_fraction(text);
         }
 
         if text.contains('.') {
@@ -103,6 +116,21 @@ fn parse_integer(text: &str) -> Result<NumericLiteral, LiteralParseError> {
 
     let value = BigInt::from_str(text).map_err(|_| LiteralParseError::Invalid(text.to_owned()))?;
     Ok(NumericLiteral::BigInt(value))
+}
+
+fn parse_fraction(text: &str) -> Result<NumericLiteral, LiteralParseError> {
+    let (num_str, den_str) = text
+        .split_once('/')
+        .ok_or_else(|| LiteralParseError::Invalid(text.to_owned()))?;
+    let num = BigInt::from_str(num_str).map_err(|_| LiteralParseError::Invalid(text.to_owned()))?;
+    let den = BigInt::from_str(den_str).map_err(|_| LiteralParseError::Invalid(text.to_owned()))?;
+
+    if den == BigInt::from(0u32) {
+        return Err(LiteralParseError::Invalid(text.to_owned()));
+    }
+
+    let rational = BigRational::new(num, den).reduced();
+    Ok(NumericLiteral::Rational(rational))
 }
 
 fn parse_decimal(text: &str) -> Result<NumericLiteral, LiteralParseError> {
@@ -216,5 +244,35 @@ mod tests {
             panic!("expected rational");
         };
         assert_eq!(rational.to_f64().unwrap(), 0.00125);
+    }
+
+    #[test]
+    fn parses_fraction_literal() {
+        let literal = NumericLiteral::parse("1/3").unwrap();
+        let NumericLiteral::Rational(rational) = &literal else {
+            panic!("expected rational, got {literal:?}");
+        };
+        assert_eq!(*rational.numer(), 1.into());
+        assert_eq!(*rational.denom(), 3.into());
+
+        // Reduction check
+        let literal_reduced = NumericLiteral::parse("2/4").unwrap();
+        let NumericLiteral::Rational(rational_red) = &literal_reduced else {
+            panic!("expected rational");
+        };
+        assert_eq!(*rational_red.numer(), 1.into());
+        assert_eq!(*rational_red.denom(), 2.into());
+
+        // Divide by zero check
+        assert!(NumericLiteral::parse("1/0").is_err());
+    }
+
+    #[test]
+    fn parses_bigdecimal_suffix() {
+        let literal = NumericLiteral::parse("12.345678901234567890m").unwrap();
+        let NumericLiteral::Decimal(decimal) = &literal else {
+            panic!("expected decimal, got {literal:?}");
+        };
+        assert_eq!(decimal.to_string(), "12.345678901234567890");
     }
 }
