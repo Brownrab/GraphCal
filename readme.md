@@ -316,10 +316,12 @@ Implemented:
   - Polynomial solving: degree 1-4 (Cardano & Ferrari formulas)
   - Rational equations (denominator clearing)
   - Radical equations (with solution verification)
+- **exact numeric foundations (NEW)**
+  - Arbitrary-precision rational coefficients in the symbolic CAS
+  - Rational and decimal literal suffix support in the numeric parser
 
 Not yet complete:
 
-- exact rational/big-number arithmetic
 - full Risch-style integrator (advanced symbolic integration)
 - numerical methods for degree 5+ polynomials and transcendental equations
 - spreadsheet, notebook, plugin, physics, chemistry, and units modules

@@ -7,9 +7,10 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 /// Calculator angle mode for trigonometric functions.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum AngleMode {
     /// Radians.
+    #[default]
     Radian,
     /// Degrees.
     Degree,
@@ -17,25 +18,14 @@ pub enum AngleMode {
     Gradian,
 }
 
-impl Default for AngleMode {
-    fn default() -> Self {
-        Self::Radian
-    }
-}
-
 /// Calculator display mode for numeric results.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum DisplayMode {
     /// Decimal (or scientific) notation.
+    #[default]
     Decimal,
     /// Reduced fraction when the value is exactly rational.
     Fraction,
-}
-
-impl Default for DisplayMode {
-    fn default() -> Self {
-        Self::Decimal
-    }
 }
 
 impl AngleMode {

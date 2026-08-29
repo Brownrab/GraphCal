@@ -6,7 +6,8 @@ use graphcalc_cas::{
     limit, simplify, solve_polynomial_zero, taylor_series,
 };
 use graphcalc_evaluator::{
-    AngleMode, DisplayMode, EvalContext, format_eval_output, format_number, format_numeric_with_mode,
+    AngleMode, DisplayMode, EvalContext, format_eval_output, format_number,
+    format_numeric_with_mode,
 };
 use graphcalc_geometry::{
     Circle, Line, Point, circle_circle_intersections, line_line_intersection,
@@ -73,10 +74,7 @@ fn main() -> ExitCode {
                     match parse_expression(expression) {
                         Ok(expr) => match context.evaluate(&expr) {
                             Ok(output) => {
-                                println!(
-                                    "{}",
-                                    format_eval_output(&output, context.display_mode())
-                                );
+                                println!("{}", format_eval_output(&output, context.display_mode()));
                             }
                             Err(error) => eprintln!("error: {error}"),
                         },
@@ -121,7 +119,10 @@ fn print_variables(context: &EvalContext) {
     let mut variables: Vec<_> = context.variables().iter().collect();
     variables.sort_by(|(left, _), (right, _)| left.cmp(right));
     for (name, value) in variables {
-        println!("{name} = {}", format_numeric_with_mode(value, context.display_mode()));
+        println!(
+            "{name} = {}",
+            format_numeric_with_mode(value, context.display_mode())
+        );
     }
 }
 

@@ -161,18 +161,6 @@ pub fn tangent_points_from_point_to_circle(point: Point, circle: Circle) -> Vec<
     vec![base + offset, base + offset * -1.0]
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn zero_radius_circle_has_no_unique_tangent_points() {
-        let circle = Circle::new(Point::new(0.0, 0.0), 0.0).unwrap();
-
-        assert!(tangent_points_from_point_to_circle(Point::new(2.0, 0.0), circle).is_empty());
-    }
-}
-
 fn point_on_segment(point: Point, segment: Segment) -> bool {
     let min_x = segment.start.x.min(segment.end.x) - 1e-9;
     let max_x = segment.start.x.max(segment.end.x) + 1e-9;
@@ -184,4 +172,16 @@ fn point_on_segment(point: Point, segment: Segment) -> bool {
         && point.x <= max_x
         && point.y >= min_y
         && point.y <= max_y
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zero_radius_circle_has_no_unique_tangent_points() {
+        let circle = Circle::new(Point::new(0.0, 0.0), 0.0).unwrap();
+
+        assert!(tangent_points_from_point_to_circle(Point::new(2.0, 0.0), circle).is_empty());
+    }
 }

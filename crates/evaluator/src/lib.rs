@@ -751,10 +751,7 @@ mod tests {
         let mut context = EvalContext::new();
         context.set_display_mode(DisplayMode::Fraction);
         let output = context.evaluate(&expr).unwrap();
-        assert_eq!(
-            format_eval_output(&output, context.display_mode()),
-            "1/2"
-        );
+        assert_eq!(format_eval_output(&output, context.display_mode()), "1/2");
     }
 
     #[test]

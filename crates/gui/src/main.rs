@@ -9,7 +9,8 @@ use egui_plot::{HLine, Legend, Line, Plot, PlotBounds, PlotPoint, Points, Text, 
 use geometry_panel::GeometryPanelState;
 use graphcalc_ast::{AssignmentTarget, Expr};
 use graphcalc_evaluator::{
-    AngleMode, DisplayMode, EvalContext, format_eval_output, format_number, format_numeric_with_mode,
+    AngleMode, DisplayMode, EvalContext, format_eval_output, format_number,
+    format_numeric_with_mode,
 };
 use graphcalc_graph::{
     ExtremumKind, GraphViewport, find_extrema, find_intersections, find_roots, find_y_intercept,
@@ -103,8 +104,7 @@ impl GraphCalcApp {
         match parse_expression(&normalized) {
             Ok(expr) => match self.context.evaluate(&expr) {
                 Ok(output) => {
-                    let output_text =
-                        format_eval_output(&output, self.context.display_mode());
+                    let output_text = format_eval_output(&output, self.context.display_mode());
                     self.status = output_text.clone();
                     self.history.push(HistoryEntry {
                         input: source,
@@ -429,10 +429,10 @@ impl GraphCalcApp {
                 ui.label(format!("roots: {root_text}"));
             }
 
-            if self.show_y_intercepts {
-                if let Some(intercept) = find_y_intercept(expr, &self.context, "x") {
-                    ui.label(format!("y-intercept: {}", format_number(intercept.y)));
-                }
+            if self.show_y_intercepts
+                && let Some(intercept) = find_y_intercept(expr, &self.context, "x")
+            {
+                ui.label(format!("y-intercept: {}", format_number(intercept.y)));
             }
 
             if self.show_extrema {
@@ -814,18 +814,16 @@ impl GraphCalcApp {
             );
         });
 
-        if clicked_in_plot {
-            if let Some((x, y)) = clicked_coords {
-                if let Some(point) = nearest_special_point(&special_points, &self.viewport, x, y) {
-                    self.clicked_point = Some(ClickedPoint {
-                        x: point.x,
-                        y: point.y,
-                    });
-                    self.selected_special_point = Some(point);
-                } else {
-                    self.clicked_point = Some(ClickedPoint { x, y });
-                    self.selected_special_point = None;
-                }
+        if clicked_in_plot && let Some((x, y)) = clicked_coords {
+            if let Some(point) = nearest_special_point(&special_points, &self.viewport, x, y) {
+                self.clicked_point = Some(ClickedPoint {
+                    x: point.x,
+                    y: point.y,
+                });
+                self.selected_special_point = Some(point);
+            } else {
+                self.clicked_point = Some(ClickedPoint { x, y });
+                self.selected_special_point = None;
             }
         }
 
@@ -921,10 +919,7 @@ impl GraphCalcApp {
             if self.context.variables().contains_key(&name) {
                 continue;
             }
-            let slider = self
-                .sliders
-                .entry(name.clone())
-                .or_insert_with(SliderState::default);
+            let slider = self.sliders.entry(name.clone()).or_default();
             let _ = self.context.set_variable(&name, slider.value);
         }
     }

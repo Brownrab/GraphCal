@@ -10,7 +10,9 @@ mod polynomial;
 mod simplify;
 mod solver;
 
-pub use calculus::{MAX_TAYLOR_ORDER, differentiate, integrate_basic, integrate_advanced, limit, taylor_series};
+pub use calculus::{
+    MAX_TAYLOR_ORDER, differentiate, integrate_advanced, integrate_basic, limit, taylor_series,
+};
 pub use expr::{CasError, SymbolicExpr};
 pub use polynomial::{Polynomial, collect_polynomial, factor_polynomial, solve_polynomial_zero};
 pub use simplify::{expand, simplify, substitute};
@@ -119,7 +121,7 @@ mod tests {
             taylor_series(&sym("exp(x)"), "x", 0.0, 3)
                 .unwrap()
                 .to_string(),
-            "1 + x + 0.5*x^2 + 0.166666666667*x^3"
+            "1 + x + 1/2*x^2 + 1/6*x^3"
         );
     }
 
@@ -134,5 +136,17 @@ mod tests {
                 "Taylor series order above {MAX_TAYLOR_ORDER} is not supported"
             ))
         );
+    }
+
+    #[test]
+    fn exact_rational_coefficients_arithmetic() {
+        // (1/3)*x + (1/6)*x = (1/2)*x
+        let p = collect_polynomial(&sym("1/3*x + 1/6*x"), "x").unwrap();
+        assert_eq!(p.to_string(), "1/2*x");
+
+        // Polynomial from exact fractions
+        let poly = Polynomial::from_expression(&sym("1/3*x^2 - 1/9"), "x").unwrap();
+        assert_eq!(poly.coefficients().get(&2).unwrap().to_string(), "1/3");
+        assert_eq!(poly.coefficients().get(&0).unwrap().to_string(), "-1/9");
     }
 }

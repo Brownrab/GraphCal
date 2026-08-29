@@ -1,8 +1,7 @@
-//! Equation solving for various polynomial and transcendental types.
-
 use std::collections::HashMap;
 
 use graphcalc_ast::BinaryOp;
+use num_traits::ToPrimitive;
 
 use crate::expr::{CasError, SymbolicExpr, add, div, mul, pow, sub};
 use crate::polynomial::{Polynomial, solve_polynomial_zero};
@@ -50,7 +49,7 @@ pub fn solve_equation(expr: &SymbolicExpr, variable: &str) -> Result<Vec<f64>, C
 /// Solves polynomial equations up to degree 4.
 fn solve_polynomial_equation(expr: &SymbolicExpr, variable: &str) -> Result<Vec<f64>, CasError> {
     let polynomial = Polynomial::from_expression(expr, variable)?;
-    
+
     let Some(degree) = polynomial.degree() else {
         return Ok(Vec::new());
     };
@@ -60,19 +59,19 @@ fn solve_polynomial_equation(expr: &SymbolicExpr, variable: &str) -> Result<Vec<
         1 | 2 => solve_polynomial_zero(expr, variable),
         3 => solve_cubic_equation(&polynomial, variable),
         4 => solve_quartic_equation(&polynomial, variable),
-        _ => Err(CasError::UnsupportedOperation(
-            format!("polynomial solving for degree {degree} not yet supported"),
-        )),
+        _ => Err(CasError::UnsupportedOperation(format!(
+            "polynomial solving for degree {degree} not yet supported"
+        ))),
     }
 }
 
 /// Solves a cubic polynomial equation ax³ + bx² + cx + d = 0 using Cardano's formula.
 fn solve_cubic_equation(poly: &Polynomial, variable: &str) -> Result<Vec<f64>, CasError> {
     let coeffs = poly.coefficients();
-    let a = coeffs.get(&3).copied().unwrap_or(0.0);
-    let b = coeffs.get(&2).copied().unwrap_or(0.0);
-    let c = coeffs.get(&1).copied().unwrap_or(0.0);
-    let d = coeffs.get(&0).copied().unwrap_or(0.0);
+    let a = coeffs.get(&3).and_then(|c| c.to_f64()).unwrap_or(0.0);
+    let b = coeffs.get(&2).and_then(|c| c.to_f64()).unwrap_or(0.0);
+    let c = coeffs.get(&1).and_then(|c| c.to_f64()).unwrap_or(0.0);
+    let d = coeffs.get(&0).and_then(|c| c.to_f64()).unwrap_or(0.0);
 
     if a.abs() < 1e-12 {
         // Not actually cubic, solve as quadratic
@@ -91,7 +90,7 @@ fn solve_cubic_equation(poly: &Polynomial, variable: &str) -> Result<Vec<f64>, C
 
     // Compute the cubic roots
     let cardano_arg = q * q / 4.0 + p * p * p / 27.0;
-    
+
     let mut roots = Vec::new();
 
     if cardano_arg.abs() < 1e-12 {
@@ -110,18 +109,28 @@ fn solve_cubic_equation(poly: &Polynomial, variable: &str) -> Result<Vec<f64>, C
     } else {
         // Three distinct roots (potentially)
         let sqrt_arg = cardano_arg.sqrt();
-        let c_1 = ((-q / 2.0 + sqrt_arg).abs().powf(1.0 / 3.0)) * if -q / 2.0 + sqrt_arg >= 0.0 { 1.0 } else { -1.0 };
+        let c_1 = ((-q / 2.0 + sqrt_arg).abs().powf(1.0 / 3.0))
+            * if -q / 2.0 + sqrt_arg >= 0.0 {
+                1.0
+            } else {
+                -1.0
+            };
         let c_2 = if c_1.abs() > 1e-12 {
             -p / (3.0 * c_1)
         } else {
-            ((-q / 2.0 - sqrt_arg).abs().powf(1.0 / 3.0)) * if -q / 2.0 - sqrt_arg >= 0.0 { 1.0 } else { -1.0 }
+            ((-q / 2.0 - sqrt_arg).abs().powf(1.0 / 3.0))
+                * if -q / 2.0 - sqrt_arg >= 0.0 {
+                    1.0
+                } else {
+                    -1.0
+                }
         };
 
         // Three roots from Cardano formula
         for k in 0..3 {
             let angle = 2.0 * std::f64::consts::PI * (k as f64) / 3.0;
             let zeta_real = angle.cos();
-            
+
             let t = c_1 * zeta_real + c_2 * zeta_real - b / 3.0;
             roots.push(t);
         }
@@ -145,11 +154,11 @@ fn solve_cubic_equation(poly: &Polynomial, variable: &str) -> Result<Vec<f64>, C
 /// Solves a quartic polynomial equation ax⁴ + bx³ + cx² + dx + e = 0 using Ferrari's method.
 fn solve_quartic_equation(poly: &Polynomial, variable: &str) -> Result<Vec<f64>, CasError> {
     let coeffs = poly.coefficients();
-    let a = coeffs.get(&4).copied().unwrap_or(0.0);
-    let b = coeffs.get(&3).copied().unwrap_or(0.0);
-    let c = coeffs.get(&2).copied().unwrap_or(0.0);
-    let d = coeffs.get(&1).copied().unwrap_or(0.0);
-    let e = coeffs.get(&0).copied().unwrap_or(0.0);
+    let a = coeffs.get(&4).and_then(|c| c.to_f64()).unwrap_or(0.0);
+    let b = coeffs.get(&3).and_then(|c| c.to_f64()).unwrap_or(0.0);
+    let c = coeffs.get(&2).and_then(|c| c.to_f64()).unwrap_or(0.0);
+    let d = coeffs.get(&1).and_then(|c| c.to_f64()).unwrap_or(0.0);
+    let e = coeffs.get(&0).and_then(|c| c.to_f64()).unwrap_or(0.0);
 
     if a.abs() < 1e-12 {
         return Err(CasError::NotPolynomial(variable.to_string()));
@@ -172,7 +181,10 @@ fn solve_quartic_equation(poly: &Polynomial, variable: &str) -> Result<Vec<f64>,
         add(
             add(
                 pow(SymbolicExpr::symbol("y"), SymbolicExpr::number(3.0)),
-                mul(SymbolicExpr::number(2.0 * p), pow(SymbolicExpr::symbol("y"), SymbolicExpr::number(2.0))),
+                mul(
+                    SymbolicExpr::number(2.0 * p),
+                    pow(SymbolicExpr::symbol("y"), SymbolicExpr::number(2.0)),
+                ),
             ),
             mul(SymbolicExpr::number(p * p + r), SymbolicExpr::symbol("y")),
         ),
@@ -182,7 +194,11 @@ fn solve_quartic_equation(poly: &Polynomial, variable: &str) -> Result<Vec<f64>,
     let resolvent_poly = Polynomial::from_expression(&resolvent_expr, "y")?;
     let y = match solve_cubic_equation(&resolvent_poly, "y")? {
         roots if !roots.is_empty() => roots[0],
-        _ => return Err(CasError::UnsupportedOperation("resolvent cubic has no roots".to_owned())),
+        _ => {
+            return Err(CasError::UnsupportedOperation(
+                "resolvent cubic has no roots".to_owned(),
+            ));
+        }
     };
 
     // Now solve two quadratics
@@ -238,12 +254,16 @@ fn solve_rational_equation(expr: &SymbolicExpr, variable: &str) -> Result<Vec<f6
         return solve_polynomial_equation(&cleared, variable);
     }
 
-    Err(CasError::UnsupportedOperation("cannot clear denominators".to_owned()))
+    Err(CasError::UnsupportedOperation(
+        "cannot clear denominators".to_owned(),
+    ))
 }
 
 fn contains_division(expr: &SymbolicExpr) -> bool {
     match expr {
-        SymbolicExpr::Binary { op: BinaryOp::Div, .. } => true,
+        SymbolicExpr::Binary {
+            op: BinaryOp::Div, ..
+        } => true,
         SymbolicExpr::Binary { lhs, rhs, .. } => contains_division(lhs) || contains_division(rhs),
         SymbolicExpr::Unary { rhs, .. } => contains_division(rhs),
         SymbolicExpr::FunctionCall { args, .. } => args.iter().any(contains_division),
@@ -251,7 +271,7 @@ fn contains_division(expr: &SymbolicExpr) -> bool {
     }
 }
 
-fn clear_denominators(expr: &SymbolicExpr, variable: &str) -> Result<SymbolicExpr, CasError> {
+fn clear_denominators(expr: &SymbolicExpr, _variable: &str) -> Result<SymbolicExpr, CasError> {
     match expr {
         SymbolicExpr::Binary {
             op: BinaryOp::Div,
@@ -262,9 +282,11 @@ fn clear_denominators(expr: &SymbolicExpr, variable: &str) -> Result<SymbolicExp
             Ok(mul(lhs.as_ref().clone(), rhs.as_ref().clone()))
         }
         SymbolicExpr::Binary { op, lhs, rhs } => {
-            let lhs_cleared = clear_denominators(lhs, variable).unwrap_or_else(|_| lhs.as_ref().clone());
-            let rhs_cleared = clear_denominators(rhs, variable).unwrap_or_else(|_| rhs.as_ref().clone());
-            
+            let lhs_cleared =
+                clear_denominators(lhs, _variable).unwrap_or_else(|_| lhs.as_ref().clone());
+            let rhs_cleared =
+                clear_denominators(rhs, _variable).unwrap_or_else(|_| rhs.as_ref().clone());
+
             match op {
                 BinaryOp::Add => Ok(add(lhs_cleared, rhs_cleared)),
                 BinaryOp::Sub => Ok(sub(lhs_cleared, rhs_cleared)),
@@ -278,7 +300,9 @@ fn clear_denominators(expr: &SymbolicExpr, variable: &str) -> Result<SymbolicExp
                 BinaryOp::Pow => Ok(pow(lhs_cleared, rhs_cleared)),
             }
         }
-        _ => Err(CasError::UnsupportedOperation("cannot clear denominators for this form".to_owned())),
+        _ => Err(CasError::UnsupportedOperation(
+            "cannot clear denominators for this form".to_owned(),
+        )),
     }
 }
 
@@ -292,7 +316,7 @@ fn solve_radical_equation(expr: &SymbolicExpr, variable: &str) -> Result<Vec<f64
     // Isolate the radical and square both sides
     // This is a simplified approach; a full implementation would need more care
     let squared = square_both_sides(expr);
-    
+
     // Try to solve the resulting polynomial
     if let Ok(solutions) = solve_polynomial_equation(&squared, variable) {
         // Verify solutions (radicals can introduce extraneous solutions)
@@ -301,16 +325,18 @@ fn solve_radical_equation(expr: &SymbolicExpr, variable: &str) -> Result<Vec<f64
             let mut subs = HashMap::new();
             subs.insert(variable.to_owned(), SymbolicExpr::number(sol));
             let result = substitute(expr, &subs);
-            if let Some(val) = evaluate_numeric(&result) {
-                if val.abs() < 1e-9 {
-                    verified.push(sol);
-                }
+            if let Some(val) = evaluate_numeric(&result)
+                && val.abs() < 1e-9
+            {
+                verified.push(sol);
             }
         }
         return Ok(verified);
     }
 
-    Err(CasError::UnsupportedOperation("radical equation solving failed".to_owned()))
+    Err(CasError::UnsupportedOperation(
+        "radical equation solving failed".to_owned(),
+    ))
 }
 
 fn contains_radical(expr: &SymbolicExpr) -> bool {
@@ -330,7 +356,7 @@ fn square_both_sides(expr: &SymbolicExpr) -> SymbolicExpr {
 
 fn evaluate_numeric(expr: &SymbolicExpr) -> Option<f64> {
     match expr {
-        SymbolicExpr::Number(val) => Some(*val),
+        SymbolicExpr::Number(val) => val.to_f64(),
         SymbolicExpr::Symbol(_) => None,
         SymbolicExpr::Binary { op, lhs, rhs } => {
             let lhs_val = evaluate_numeric(lhs)?;

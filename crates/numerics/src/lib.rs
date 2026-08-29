@@ -147,9 +147,7 @@ impl Number {
                 Ok(Self::BigInt(rhs + BigInt::from(*lhs)))
             }
             (Self::BigInt(lhs), Self::BigInt(rhs)) => Ok(Self::BigInt(lhs + rhs)),
-            (Self::Rational(lhs), Self::Rational(rhs)) => {
-                Ok(Self::Rational((lhs + rhs).reduced()))
-            }
+            (Self::Rational(lhs), Self::Rational(rhs)) => Ok(Self::Rational((lhs + rhs).reduced())),
             (Self::Decimal(lhs), Self::Decimal(rhs)) => Ok(Self::Decimal(lhs + rhs)),
             _ if both_decimal_compatible(self, rhs) => {
                 Ok(Self::Decimal(self.to_decimal()? + rhs.to_decimal()?))
@@ -170,9 +168,7 @@ impl Number {
             (Self::Integer(lhs), Self::BigInt(rhs)) => Ok(Self::BigInt(BigInt::from(*lhs) - rhs)),
             (Self::BigInt(lhs), Self::Integer(rhs)) => Ok(Self::BigInt(lhs - BigInt::from(*rhs))),
             (Self::BigInt(lhs), Self::BigInt(rhs)) => Ok(Self::BigInt(lhs - rhs)),
-            (Self::Rational(lhs), Self::Rational(rhs)) => {
-                Ok(Self::Rational((lhs - rhs).reduced()))
-            }
+            (Self::Rational(lhs), Self::Rational(rhs)) => Ok(Self::Rational((lhs - rhs).reduced())),
             (Self::Decimal(lhs), Self::Decimal(rhs)) => Ok(Self::Decimal(lhs - rhs)),
             _ if both_decimal_compatible(self, rhs) => {
                 Ok(Self::Decimal(self.to_decimal()? - rhs.to_decimal()?))
@@ -194,9 +190,7 @@ impl Number {
                 Ok(Self::BigInt(rhs * BigInt::from(*lhs)))
             }
             (Self::BigInt(lhs), Self::BigInt(rhs)) => Ok(Self::BigInt(lhs * rhs)),
-            (Self::Rational(lhs), Self::Rational(rhs)) => {
-                Ok(Self::Rational((lhs * rhs).reduced()))
-            }
+            (Self::Rational(lhs), Self::Rational(rhs)) => Ok(Self::Rational((lhs * rhs).reduced())),
             (Self::Decimal(lhs), Self::Decimal(rhs)) => Ok(Self::Decimal(lhs * rhs)),
             _ if both_decimal_compatible(self, rhs) => {
                 Ok(Self::Decimal(self.to_decimal()? * rhs.to_decimal()?))
@@ -227,9 +221,7 @@ impl Number {
             (Self::BigInt(lhs), Self::BigInt(rhs)) => Ok(Self::Rational(
                 BigRational::new(lhs.clone(), rhs.clone()).reduced(),
             )),
-            (Self::Rational(lhs), Self::Rational(rhs)) => {
-                Ok(Self::Rational((lhs / rhs).reduced()))
-            }
+            (Self::Rational(lhs), Self::Rational(rhs)) => Ok(Self::Rational((lhs / rhs).reduced())),
             (Self::Decimal(lhs), Self::Decimal(rhs)) => Ok(Self::Decimal(
                 lhs.with_scale_round(DECIMAL_DIV_SCALE, RoundingMode::HalfUp) / rhs,
             )),
@@ -325,9 +317,11 @@ impl Number {
             Self::BigInt(value) => value.to_i64().ok_or_else(|| {
                 NumericError::DomainError(format!("{operation} requires integer arguments"))
             }),
-            Self::Rational(value) if value.denom().is_one() => value.numer().to_i64().ok_or_else(|| {
-                NumericError::DomainError(format!("{operation} requires integer arguments"))
-            }),
+            Self::Rational(value) if value.denom().is_one() => {
+                value.numer().to_i64().ok_or_else(|| {
+                    NumericError::DomainError(format!("{operation} requires integer arguments"))
+                })
+            }
             Self::Decimal(value) if value.fractional_digit_count() == 0 => {
                 value.to_i64().ok_or_else(|| {
                     NumericError::DomainError(format!("{operation} requires integer arguments"))
@@ -785,8 +779,6 @@ mod tests {
 
     #[test]
     fn rejects_real_domain_errors() {
-        assert!(Number::Integer(-1)
-            .pow_checked(&Number::Real(0.5))
-            .is_err());
+        assert!(Number::Integer(-1).pow_checked(&Number::Real(0.5)).is_err());
     }
 }

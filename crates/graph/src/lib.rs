@@ -652,6 +652,7 @@ fn intersection_at(
         .then_some(IntersectionEstimate { x, y, residual })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn bisect_extremum(
     expr: &Expr,
     context: &EvalContext,
