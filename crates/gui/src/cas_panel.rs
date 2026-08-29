@@ -1,7 +1,8 @@
 use eframe::egui::{self, Color32, ComboBox, RichText};
 use graphcalc_cas::{
-    CasError, MAX_TAYLOR_ORDER, SymbolicExpr, collect_polynomial, differentiate, expand,
-    factor_polynomial, integrate_basic, limit, simplify, solve_polynomial_zero, taylor_series,
+    CasError, MAX_TAYLOR_ORDER, RootFindingOptions, RootResult, SymbolicExpr, collect_polynomial,
+    differentiate, expand, factor_polynomial, integrate_basic, limit, simplify,
+    solve_equation_bisection, solve_equation_newton_raphson, solve_polynomial_zero, taylor_series,
 };
 use graphcalc_evaluator::format_number;
 use graphcalc_parser::parse_expression;
@@ -14,6 +15,9 @@ pub struct CasPanelState {
     limit_point: f64,
     series_about: f64,
     series_order: usize,
+    numeric_guess: f64,
+    numeric_left: f64,
+    numeric_right: f64,
     status: String,
     status_is_error: bool,
     history: Vec<CasHistoryEntry>,
@@ -28,6 +32,9 @@ impl Default for CasPanelState {
             limit_point: 0.0,
             series_about: 0.0,
             series_order: 3,
+            numeric_guess: 1.0,
+            numeric_left: 0.0,
+            numeric_right: 1.0,
             status: "ready".to_owned(),
             status_is_error: false,
             history: Vec::new(),
@@ -88,6 +95,22 @@ impl CasPanelState {
                         ui.add(egui::DragValue::new(&mut self.series_order).speed(1.0));
                         ui.end_row();
                     }
+
+                    if self.operation == CasOperation::SolveNewton {
+                        ui.label("initial guess");
+                        ui.add(egui::DragValue::new(&mut self.numeric_guess).speed(0.1));
+                        ui.end_row();
+                    }
+
+                    if self.operation == CasOperation::SolveBisection {
+                        ui.label("left");
+                        ui.add(egui::DragValue::new(&mut self.numeric_left).speed(0.1));
+                        ui.end_row();
+
+                        ui.label("right");
+                        ui.add(egui::DragValue::new(&mut self.numeric_right).speed(0.1));
+                        ui.end_row();
+                    }
                 });
         }
 
@@ -123,9 +146,14 @@ impl CasPanelState {
             self.operation,
             &self.expression,
             &self.variable,
-            self.limit_point,
-            self.series_about,
-            self.series_order,
+            CasOperationOptions {
+                limit_point: self.limit_point,
+                series_about: self.series_about,
+                series_order: self.series_order,
+                numeric_guess: self.numeric_guess,
+                numeric_left: self.numeric_left,
+                numeric_right: self.numeric_right,
+            },
         ) {
             Ok(output) => {
                 self.status = output.clone();
@@ -155,10 +183,12 @@ enum CasOperation {
     Solve,
     Limit,
     Series,
+    SolveNewton,
+    SolveBisection,
 }
 
 impl CasOperation {
-    fn all() -> [Self; 9] {
+    fn all() -> [Self; 11] {
         [
             Self::Simplify,
             Self::Expand,
@@ -169,6 +199,8 @@ impl CasOperation {
             Self::Solve,
             Self::Limit,
             Self::Series,
+            Self::SolveNewton,
+            Self::SolveBisection,
         ]
     }
 
@@ -183,6 +215,8 @@ impl CasOperation {
             Self::Solve => "Solve",
             Self::Limit => "Limit",
             Self::Series => "Series",
+            Self::SolveNewton => "Solve (Newton-Raphson)",
+            Self::SolveBisection => "Solve (Bisection)",
         }
     }
 
@@ -198,13 +232,34 @@ struct CasHistoryEntry {
     output: String,
 }
 
+#[derive(Debug, Clone, Copy)]
+struct CasOperationOptions {
+    limit_point: f64,
+    series_about: f64,
+    series_order: usize,
+    numeric_guess: f64,
+    numeric_left: f64,
+    numeric_right: f64,
+}
+
+impl Default for CasOperationOptions {
+    fn default() -> Self {
+        Self {
+            limit_point: 0.0,
+            series_about: 0.0,
+            series_order: 3,
+            numeric_guess: 1.0,
+            numeric_left: 0.0,
+            numeric_right: 1.0,
+        }
+    }
+}
+
 fn run_cas_operation(
     operation: CasOperation,
     source: &str,
     variable: &str,
-    limit_point: f64,
-    series_about: f64,
-    series_order: usize,
+    options: CasOperationOptions,
 ) -> Result<String, String> {
     let source = source.trim();
     if source.is_empty() {
@@ -237,16 +292,44 @@ fn run_cas_operation(
                 .map(format_roots)
                 .map_err(format_cas_error)
         }
+        CasOperation::SolveNewton => {
+            let variable = validate_variable(variable)?;
+            solve_equation_newton_raphson(
+                &expr,
+                variable,
+                options.numeric_guess,
+                RootFindingOptions::default(),
+            )
+            .map(format_root_result)
+            .map_err(format_cas_error)
+        }
+        CasOperation::SolveBisection => {
+            let variable = validate_variable(variable)?;
+            solve_equation_bisection(
+                &expr,
+                variable,
+                options.numeric_left,
+                options.numeric_right,
+                RootFindingOptions::default(),
+            )
+            .map(format_root_result)
+            .map_err(format_cas_error)
+        }
         CasOperation::Limit => {
             let variable = validate_variable(variable)?;
-            format_symbolic_result(limit(&expr, variable, limit_point))
+            format_symbolic_result(limit(&expr, variable, options.limit_point))
         }
         CasOperation::Series => {
             let variable = validate_variable(variable)?;
-            if series_order > MAX_TAYLOR_ORDER {
+            if options.series_order > MAX_TAYLOR_ORDER {
                 return Err(format!("series order must be at most {MAX_TAYLOR_ORDER}"));
             }
-            format_symbolic_result(taylor_series(&expr, variable, series_about, series_order))
+            format_symbolic_result(taylor_series(
+                &expr,
+                variable,
+                options.series_about,
+                options.series_order,
+            ))
         }
     }
 }
@@ -272,6 +355,15 @@ fn format_roots(roots: Vec<f64>) -> String {
             .collect::<Vec<_>>()
             .join(", ")
     }
+}
+
+fn format_root_result(result: RootResult) -> String {
+    format!(
+        "root = {}\nresidual = {}\niterations = {}",
+        format_number(result.root),
+        format_number(result.residual),
+        result.iterations
+    )
 }
 
 fn format_cas_error(error: CasError) -> String {
@@ -306,9 +398,7 @@ mod tests {
             CasOperation::Differentiate,
             "x^3 + sin(x)",
             "x",
-            0.0,
-            0.0,
-            3,
+            CasOperationOptions::default(),
         )
         .unwrap();
 
@@ -317,16 +407,41 @@ mod tests {
 
     #[test]
     fn solves_quadratic() {
-        let output =
-            run_cas_operation(CasOperation::Solve, "x^2 - 5*x + 6", "x", 0.0, 0.0, 3).unwrap();
+        let output = run_cas_operation(
+            CasOperation::Solve,
+            "x^2 - 5*x + 6",
+            "x",
+            CasOperationOptions::default(),
+        )
+        .unwrap();
 
         assert_eq!(output, "2, 3");
     }
 
     #[test]
     fn rejects_missing_variable() {
-        let error = run_cas_operation(CasOperation::Solve, "x^2 - 1", "", 0.0, 0.0, 3).unwrap_err();
+        let error = run_cas_operation(
+            CasOperation::Solve,
+            "x^2 - 1",
+            "",
+            CasOperationOptions::default(),
+        )
+        .unwrap_err();
 
         assert_eq!(error, "variable is required");
+    }
+
+    #[test]
+    fn solves_transcendental_equation_numerically() {
+        let output = run_cas_operation(
+            CasOperation::SolveBisection,
+            "exp(x) - 2",
+            "x",
+            CasOperationOptions::default(),
+        )
+        .unwrap();
+
+        assert!(output.contains("root = 0.693147180"));
+        assert!(output.contains("iterations = "));
     }
 }

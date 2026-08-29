@@ -97,7 +97,7 @@ Main controls:
 - Enter an expression in the left input box.
 - Press `Eval` to evaluate numerically.
 - Press `Plot` to add the expression as a graph of `x`.
-- Open the `CAS` panel for simplify, expand, differentiate, integrate, collect, factor, solve, limit, and series operations.
+- Open the `CAS` panel for simplify, expand, differentiate, integrate, collect, factor, exact solve, numerical Newton-Raphson, numerical bisection, limit, and series operations.
 - Open the `Geometry` panel for measurements, intersections, and tangents. Successful operations are drawn on the coordinate plot.
 - Use mouse drag and scroll on the graph to pan and zoom.
 - Edit viewport bounds manually in the left panel.
@@ -117,6 +117,7 @@ exp(-x^2)
 Current GUI limitation:
 
 - CAS integration is available in the sidebar, but remains limited to the symbolic subset described below.
+- Numerical equation solving returns one root per run; use different initial guesses or brackets to search for additional roots.
 - Geometry currently provides operation-based construction and visualization; persistent geometry scenes and drag-to-create tools are not implemented yet.
 
 ## CLI Usage
@@ -169,6 +170,8 @@ Supported commands:
 | `cas collect <var> <expr>` | `cas collect x x + x^2 + 2*x` |
 | `cas factor <var> <expr>` | `cas factor x x^2 - 5*x + 6` |
 | `cas solve <var> <expr>` | `cas solve x x^2 - 5*x + 6` |
+| `cas solve-newton <var> <guess> <expr>` | `cas solve-newton x 1 cos(x) - x` |
+| `cas solve-bisection <var> <left> <right> <expr>` | `cas solve-bisection x 0 1 exp(x) - 2` |
 | `cas limit <var> <point> <expr>` | `cas limit x 2 x^2 + 1` |
 | `cas series <var> <about> <order> <expr>` | `cas series x 0 3 exp(x)` |
 
@@ -189,6 +192,16 @@ cas solve x x^3 - 8
 
 cas integrate-advanced x sin(2*x)
 -0.5*cos(2*x)
+
+cas solve-newton x 1 cos(x) - x
+root = 0.739085133215
+residual = 0
+iterations = 4
+
+cas solve-bisection x 0 1 exp(x) - 2
+root = 0.693147180602
+residual = 8.401812578995e-11
+iterations = 29
 ```
 
 CAS Integration Techniques (NEW):
@@ -211,9 +224,17 @@ CAS limitations:
 
 - Symbolic solving is now implemented for polynomials up to degree 4.
 - Integration uses advanced rules (u-substitution, by-parts, partial fractions) with fallback to basic.
-- Degree 5+ polynomials and transcendental equations require numerical methods (future).
+- Newton-Raphson uses a symbolic derivative when available and a numerical derivative fallback; it depends on a suitable initial guess.
+- Bisection requires finite endpoints and a sign-changing interval, and assumes the function is continuous across that interval.
+- Each numerical solve returns one root; degree 5+ and transcendental all-roots discovery are not implemented yet.
 - Limits use direct substitution and reject obvious division by zero.
 - Symbolic expressions are separate from numeric evaluation by design.
+
+Numerical Root Finding:
+
+- `graphcalc-numerics` provides reusable Newton-Raphson and bisection algorithms.
+- Every successful result includes the estimate, signed residual, and iteration count.
+- Invalid inputs, non-finite evaluations, zero derivatives, unbracketed intervals, and non-convergence are reported explicitly.
 
 ## Geometry Commands
 
@@ -319,11 +340,17 @@ Implemented:
 - **exact numeric foundations (NEW)**
   - Arbitrary-precision rational coefficients in the symbolic CAS
   - Rational and decimal literal suffix support in the numeric parser
+- **numerical root finding (NEW)**
+  - Newton-Raphson with symbolic derivative and numerical-derivative fallback
+  - Bisection for sign-changing intervals
+  - Shared convergence diagnostics and explicit failure errors
+  - CLI and GUI entry points for transcendental equations
 
 Not yet complete:
 
 - full Risch-style integrator (advanced symbolic integration)
-- numerical methods for degree 5+ polynomials and transcendental equations
+- secant, Brent, numerical integration, and optimization methods
+- multi-root numerical discovery for degree 5+ polynomials and transcendental equations
 - spreadsheet, notebook, plugin, physics, chemistry, and units modules
 - export formats such as SVG, PNG, PDF, LaTeX
 
@@ -339,12 +366,12 @@ new product areas.
      floating-point values.
    - Add property tests for arithmetic, parsing, simplification, and formatting.
 
-2. **Add numerical methods**
-   - Introduce a dedicated numerical-methods layer for Newton, bisection, secant,
-     Brent, numerical integration, and optimization.
-   - Use it for degree 5+ polynomial roots and transcendental equations.
-   - Return convergence status, iteration count, residual, and useful error
-     diagnostics instead of silently returning approximate values.
+2. **Extend numerical methods**
+   - Newton-Raphson and bisection for one-dimensional roots are implemented.
+   - Add secant, Brent, numerical integration, and optimization on top of the
+     same diagnostic result model.
+   - Use the extended methods for degree 5+ polynomial roots and all-roots
+     transcendental searches.
 
 3. **Strengthen graph and CAS integration**
    - Share sampling, root-finding, derivative, and integral results between the

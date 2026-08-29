@@ -5,6 +5,7 @@
 
 use graphcalc_ast::Expr;
 use graphcalc_evaluator::{EvalContext, EvalError};
+use graphcalc_numerics::{RootFindingOptions, bisection};
 
 const DEFAULT_SAMPLES: usize = 1200;
 const ROOT_SCAN_SAMPLES: usize = 768;
@@ -577,32 +578,24 @@ fn bisect_root(
     expr: &Expr,
     context: &EvalContext,
     variable: &str,
-    mut left_x: f64,
-    mut right_x: f64,
+    left_x: f64,
+    right_x: f64,
 ) -> Option<RootEstimate> {
-    let mut left_y = evaluate_at(expr, context, variable, left_x)?;
-    let right_y = evaluate_at(expr, context, variable, right_x)?;
-    if left_y.signum() == right_y.signum() {
-        return None;
-    }
-
-    let mut mid_x = left_x;
-    let mut mid_y = left_y;
-    for _ in 0..ROOT_BISECTION_STEPS {
-        mid_x = (left_x + right_x) * 0.5;
-        mid_y = evaluate_at(expr, context, variable, mid_x)?;
-        if mid_y.abs() <= 1e-12 {
-            break;
-        }
-        if left_y.signum() == mid_y.signum() {
-            left_x = mid_x;
-            left_y = mid_y;
-        } else {
-            right_x = mid_x;
-        }
-    }
-
-    Some(RootEstimate { x: mid_x, y: mid_y })
+    let result = bisection(
+        |x| evaluate_at(expr, context, variable, x).unwrap_or(f64::NAN),
+        left_x,
+        right_x,
+        RootFindingOptions {
+            max_iterations: ROOT_BISECTION_STEPS,
+            residual_tolerance: 1e-12,
+            ..RootFindingOptions::default()
+        },
+    )
+    .ok()?;
+    Some(RootEstimate {
+        x: result.root,
+        y: result.residual,
+    })
 }
 
 fn bisect_intersection(
@@ -610,31 +603,21 @@ fn bisect_intersection(
     rhs: &Expr,
     context: &EvalContext,
     variable: &str,
-    mut left_x: f64,
-    mut right_x: f64,
+    left_x: f64,
+    right_x: f64,
 ) -> Option<IntersectionEstimate> {
-    let mut left_delta = graph_delta(lhs, rhs, context, variable, left_x)?;
-    let right_delta = graph_delta(lhs, rhs, context, variable, right_x)?;
-    if left_delta.signum() == right_delta.signum() {
-        return None;
-    }
-
-    let mut mid_x = left_x;
-    for _ in 0..ROOT_BISECTION_STEPS {
-        mid_x = (left_x + right_x) * 0.5;
-        let mid_delta = graph_delta(lhs, rhs, context, variable, mid_x)?;
-        if mid_delta.abs() <= 1e-12 {
-            break;
-        }
-        if left_delta.signum() == mid_delta.signum() {
-            left_x = mid_x;
-            left_delta = mid_delta;
-        } else {
-            right_x = mid_x;
-        }
-    }
-
-    intersection_at(lhs, rhs, context, variable, mid_x)
+    let result = bisection(
+        |x| graph_delta(lhs, rhs, context, variable, x).unwrap_or(f64::NAN),
+        left_x,
+        right_x,
+        RootFindingOptions {
+            max_iterations: ROOT_BISECTION_STEPS,
+            residual_tolerance: 1e-12,
+            ..RootFindingOptions::default()
+        },
+    )
+    .ok()?;
+    intersection_at(lhs, rhs, context, variable, result.root)
 }
 
 fn intersection_at(

@@ -1,8 +1,10 @@
 use std::collections::HashMap;
 
 use graphcalc_ast::BinaryOp;
+use graphcalc_numerics::{RootFindingOptions, RootResult, try_bisection, try_newton_raphson};
 use num_traits::ToPrimitive;
 
+use crate::calculus::differentiate;
 use crate::expr::{CasError, SymbolicExpr, add, div, mul, pow, sub};
 use crate::polynomial::{Polynomial, solve_polynomial_zero};
 use crate::simplify::substitute;
@@ -42,8 +44,107 @@ pub fn solve_equation(expr: &SymbolicExpr, variable: &str) -> Result<Vec<f64>, C
 
     // For transcendental equations, fall back to error
     Err(CasError::UnsupportedOperation(
-        "equation solving requires polynomial, rational, or radical form".to_owned(),
+        "equation is not polynomial, rational, or radical; use a numerical root solver with an initial guess or bracket".to_owned(),
     ))
+}
+
+/// Solves an equation with Newton-Raphson from an initial guess.
+///
+/// The symbolic derivative is used when it can be evaluated. Expressions that
+/// do not have a supported symbolic derivative use a central-difference
+/// approximation instead.
+///
+/// # Errors
+///
+/// Returns a [`CasError`] when the expression cannot be evaluated or the
+/// numerical method does not converge.
+///
+/// # Examples
+///
+/// ```
+/// use graphcalc_ast::BinaryOp;
+/// use graphcalc_cas::{RootFindingOptions, SymbolicExpr, solve_equation_newton_raphson};
+///
+/// let expression = SymbolicExpr::Binary {
+///     op: BinaryOp::Sub,
+///     lhs: SymbolicExpr::call("cos", vec![SymbolicExpr::symbol("x")]).boxed(),
+///     rhs: SymbolicExpr::symbol("x").boxed(),
+/// };
+/// let result = solve_equation_newton_raphson(
+///     &expression,
+///     "x",
+///     1.0,
+///     RootFindingOptions::default(),
+/// )
+/// .unwrap();
+/// assert!((result.root - 0.739_085_133_2).abs() < 1e-9);
+/// ```
+pub fn solve_equation_newton_raphson(
+    expr: &SymbolicExpr,
+    variable: &str,
+    initial_guess: f64,
+    options: RootFindingOptions,
+) -> Result<RootResult, CasError> {
+    let derivative_expr = differentiate(expr, variable).ok();
+    let function = |x| evaluate_numeric_at(expr, variable, x);
+    let derivative = |x| {
+        if let Some(derivative_expr) = derivative_expr.as_ref()
+            && let Ok(value) = evaluate_numeric_at(derivative_expr, variable, x)
+        {
+            return Ok(value);
+        }
+        numerical_derivative(expr, variable, x)
+    };
+
+    Ok(try_newton_raphson(
+        function,
+        derivative,
+        initial_guess,
+        options,
+    )?)
+}
+
+/// Solves an equation with bisection on a sign-changing interval.
+///
+/// The interval endpoints may be supplied in either order. The function must
+/// be defined at both endpoints and have opposite signs unless an endpoint is
+/// already a root.
+///
+/// # Errors
+///
+/// Returns a [`CasError`] when the expression cannot be evaluated, the
+/// interval does not bracket a root, or the method does not converge.
+///
+/// # Examples
+///
+/// ```
+/// use graphcalc_ast::BinaryOp;
+/// use graphcalc_cas::{RootFindingOptions, SymbolicExpr, solve_equation_bisection};
+///
+/// let expression = SymbolicExpr::Binary {
+///     op: BinaryOp::Sub,
+///     lhs: SymbolicExpr::call("exp", vec![SymbolicExpr::symbol("x")]).boxed(),
+///     rhs: SymbolicExpr::number(2.0).boxed(),
+/// };
+/// let result = solve_equation_bisection(
+///     &expression,
+///     "x",
+///     0.0,
+///     1.0,
+///     RootFindingOptions::default(),
+/// )
+/// .unwrap();
+/// assert!((result.root - 2.0_f64.ln()).abs() < 1e-9);
+/// ```
+pub fn solve_equation_bisection(
+    expr: &SymbolicExpr,
+    variable: &str,
+    left: f64,
+    right: f64,
+    options: RootFindingOptions,
+) -> Result<RootResult, CasError> {
+    let function = |x| evaluate_numeric_at(expr, variable, x);
+    Ok(try_bisection(function, left, right, options)?)
 }
 
 /// Solves polynomial equations up to degree 4.
@@ -355,21 +456,178 @@ fn square_both_sides(expr: &SymbolicExpr) -> SymbolicExpr {
 }
 
 fn evaluate_numeric(expr: &SymbolicExpr) -> Option<f64> {
-    match expr {
-        SymbolicExpr::Number(val) => val.to_f64(),
-        SymbolicExpr::Symbol(_) => None,
-        SymbolicExpr::Binary { op, lhs, rhs } => {
-            let lhs_val = evaluate_numeric(lhs)?;
-            let rhs_val = evaluate_numeric(rhs)?;
-            Some(match op {
-                BinaryOp::Add => lhs_val + rhs_val,
-                BinaryOp::Sub => lhs_val - rhs_val,
-                BinaryOp::Mul => lhs_val * rhs_val,
-                BinaryOp::Div => lhs_val / rhs_val,
-                BinaryOp::Pow => lhs_val.powf(rhs_val),
-                BinaryOp::Rem => lhs_val % rhs_val,
-            })
+    evaluate_numeric_at(expr, "", 0.0).ok()
+}
+
+fn evaluate_numeric_at(expr: &SymbolicExpr, variable: &str, value: f64) -> Result<f64, CasError> {
+    let result = match expr {
+        SymbolicExpr::Number(number) => number.to_f64().ok_or_else(|| {
+            CasError::UnsupportedOperation("numeric value is outside f64 range".to_owned())
+        })?,
+        SymbolicExpr::Symbol(name) if !variable.is_empty() && name == variable => value,
+        SymbolicExpr::Symbol(name) => match name.as_str() {
+            "pi" | "π" => std::f64::consts::PI,
+            "e" => std::f64::consts::E,
+            "tau" | "τ" => std::f64::consts::TAU,
+            "phi" | "φ" => 1.618_033_988_749_895,
+            _ => {
+                return Err(CasError::UnsupportedOperation(format!(
+                    "cannot evaluate symbol `{name}` numerically"
+                )));
+            }
+        },
+        SymbolicExpr::Unary { op, rhs } => {
+            let rhs = evaluate_numeric_at(rhs, variable, value)?;
+            match op {
+                graphcalc_ast::UnaryOp::Pos => rhs,
+                graphcalc_ast::UnaryOp::Neg => -rhs,
+            }
         }
-        _ => None,
+        SymbolicExpr::Binary { op, lhs, rhs } => {
+            let lhs = evaluate_numeric_at(lhs, variable, value)?;
+            let rhs = evaluate_numeric_at(rhs, variable, value)?;
+            match op {
+                BinaryOp::Add => lhs + rhs,
+                BinaryOp::Sub => lhs - rhs,
+                BinaryOp::Mul => lhs * rhs,
+                BinaryOp::Div if rhs != 0.0 => lhs / rhs,
+                BinaryOp::Div => {
+                    return Err(CasError::DivisionByZero);
+                }
+                BinaryOp::Rem if rhs != 0.0 => lhs % rhs,
+                BinaryOp::Rem => {
+                    return Err(CasError::DivisionByZero);
+                }
+                BinaryOp::Pow => lhs.powf(rhs),
+            }
+        }
+        SymbolicExpr::Factorial { value: argument } => {
+            let argument = evaluate_numeric_at(argument, variable, value)?;
+            if !argument.is_finite()
+                || argument < 0.0
+                || argument.fract() != 0.0
+                || argument > 170.0
+            {
+                return Err(CasError::UnsupportedOperation(
+                    "factorial requires an integer from 0 to 170".to_owned(),
+                ));
+            }
+            (1..=argument as u64).fold(1.0, |product, factor| product * factor as f64)
+        }
+        SymbolicExpr::FunctionCall { name, args } => {
+            let values = args
+                .iter()
+                .map(|argument| evaluate_numeric_at(argument, variable, value))
+                .collect::<Result<Vec<_>, _>>()?;
+            evaluate_function(name, &values)?
+        }
+    };
+
+    if result.is_finite() {
+        Ok(result)
+    } else {
+        Err(CasError::UnsupportedOperation(
+            "numeric evaluation produced a non-finite value".to_owned(),
+        ))
+    }
+}
+
+fn evaluate_function(name: &str, args: &[f64]) -> Result<f64, CasError> {
+    let name = name.to_ascii_lowercase();
+    let unary = |function: fn(f64) -> f64| {
+        if args.len() != 1 {
+            return Err(CasError::UnsupportedOperation(format!(
+                "function `{name}` expects one argument"
+            )));
+        }
+        Ok(function(args[0]))
+    };
+
+    let value = match name.as_str() {
+        "sin" => unary(f64::sin)?,
+        "cos" => unary(f64::cos)?,
+        "tan" => unary(f64::tan)?,
+        "sec" => unary(|value| 1.0 / value.cos())?,
+        "asin" => unary(f64::asin)?,
+        "acos" => unary(f64::acos)?,
+        "atan" => unary(f64::atan)?,
+        "sinh" => unary(f64::sinh)?,
+        "cosh" => unary(f64::cosh)?,
+        "tanh" => unary(f64::tanh)?,
+        "ln" => {
+            if args.len() != 1 || args[0] <= 0.0 {
+                return Err(CasError::UnsupportedOperation(
+                    "ln requires one positive argument".to_owned(),
+                ));
+            }
+            args[0].ln()
+        }
+        "log" => match args {
+            [value] if *value > 0.0 => value.log10(),
+            [value, base] if *value > 0.0 && *base > 0.0 && *base != 1.0 => value.log(*base),
+            _ => {
+                return Err(CasError::UnsupportedOperation(
+                    "log requires one positive argument or a positive value and base".to_owned(),
+                ));
+            }
+        },
+        "exp" => unary(f64::exp)?,
+        "sqrt" => {
+            if args.len() != 1 || args[0] < 0.0 {
+                return Err(CasError::UnsupportedOperation(
+                    "sqrt requires one non-negative argument".to_owned(),
+                ));
+            }
+            args[0].sqrt()
+        }
+        "cbrt" => unary(f64::cbrt)?,
+        "abs" => unary(f64::abs)?,
+        "floor" => unary(f64::floor)?,
+        "ceil" => unary(f64::ceil)?,
+        "round" => unary(f64::round)?,
+        "pow" => match args {
+            [base, exponent] => base.powf(*exponent),
+            _ => {
+                return Err(CasError::UnsupportedOperation(
+                    "pow expects two arguments".to_owned(),
+                ));
+            }
+        },
+        "min" if !args.is_empty() => args.iter().copied().fold(f64::INFINITY, f64::min),
+        "max" if !args.is_empty() => args.iter().copied().fold(f64::NEG_INFINITY, f64::max),
+        _ => {
+            return Err(CasError::UnsupportedOperation(format!(
+                "cannot evaluate function `{name}` numerically"
+            )));
+        }
+    };
+
+    if value.is_finite() {
+        Ok(value)
+    } else {
+        Err(CasError::UnsupportedOperation(format!(
+            "function `{name}` produced a non-finite value"
+        )))
+    }
+}
+
+fn numerical_derivative(expr: &SymbolicExpr, variable: &str, x: f64) -> Result<f64, CasError> {
+    let step = (1e-6 * (1.0 + x.abs())).max(1e-8);
+    let left = x - step;
+    let right = x + step;
+    if !left.is_finite() || !right.is_finite() {
+        return Err(CasError::UnsupportedOperation(
+            "cannot form a finite numerical derivative step".to_owned(),
+        ));
+    }
+    let left_value = evaluate_numeric_at(expr, variable, left)?;
+    let right_value = evaluate_numeric_at(expr, variable, right)?;
+    let derivative = (right_value - left_value) / (2.0 * step);
+    if derivative.is_finite() {
+        Ok(derivative)
+    } else {
+        Err(CasError::UnsupportedOperation(
+            "numerical derivative produced a non-finite value".to_owned(),
+        ))
     }
 }

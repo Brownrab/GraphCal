@@ -14,9 +14,10 @@ pub use calculus::{
     MAX_TAYLOR_ORDER, differentiate, integrate_advanced, integrate_basic, limit, taylor_series,
 };
 pub use expr::{CasError, SymbolicExpr};
+pub use graphcalc_numerics::{RootFindingError, RootFindingOptions, RootResult};
 pub use polynomial::{Polynomial, collect_polynomial, factor_polynomial, solve_polynomial_zero};
 pub use simplify::{expand, simplify, substitute};
-pub use solver::solve_equation;
+pub use solver::{solve_equation, solve_equation_bisection, solve_equation_newton_raphson};
 
 #[cfg(test)]
 mod tests {
@@ -103,6 +104,48 @@ mod tests {
         let roots = solve_equation(&sym("x^3 - 1"), "x").unwrap();
         // x^3 - 1 = 0 has real root at x = 1
         assert!(roots.iter().any(|r| (r - 1.0).abs() < 1e-6));
+    }
+
+    #[test]
+    fn solves_transcendental_equation_with_newton_raphson() {
+        let result = solve_equation_newton_raphson(
+            &sym("cos(x) - x"),
+            "x",
+            1.0,
+            RootFindingOptions::default(),
+        )
+        .unwrap();
+
+        assert!((result.root - 0.739_085_133_2).abs() < 1e-9);
+        assert!(result.residual.abs() < 1e-10);
+    }
+
+    #[test]
+    fn solves_transcendental_equation_with_bisection() {
+        let result = solve_equation_bisection(
+            &sym("exp(x) - 2"),
+            "x",
+            0.0,
+            1.0,
+            RootFindingOptions::default(),
+        )
+        .unwrap();
+
+        assert!((result.root - 2.0_f64.ln()).abs() < 1e-9);
+        assert!(result.residual.abs() < 1e-10);
+    }
+
+    #[test]
+    fn newton_raphson_falls_back_to_numerical_derivative() {
+        let result = solve_equation_newton_raphson(
+            &sym("abs(x) - 2"),
+            "x",
+            1.5,
+            RootFindingOptions::default(),
+        )
+        .unwrap();
+
+        assert!((result.root - 2.0).abs() < 1e-8);
     }
 
     #[test]

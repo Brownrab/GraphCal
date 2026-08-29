@@ -19,6 +19,9 @@ pub enum CasError {
     /// Division by a symbolic zero was detected.
     #[error("division by zero")]
     DivisionByZero,
+    /// A numerical root-finding operation failed.
+    #[error("numerical root finding failed: {0}")]
+    Numerical(#[from] graphcalc_numerics::RootFindingError),
 }
 
 /// A symbolic expression tree.

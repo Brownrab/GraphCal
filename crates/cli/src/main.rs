@@ -2,8 +2,9 @@ use std::io::{self, Write};
 use std::process::ExitCode;
 
 use graphcalc_cas::{
-    SymbolicExpr, collect_polynomial, differentiate, expand, factor_polynomial, integrate_basic,
-    limit, simplify, solve_polynomial_zero, taylor_series,
+    RootFindingOptions, RootResult, SymbolicExpr, collect_polynomial, differentiate, expand,
+    factor_polynomial, integrate_basic, limit, simplify, solve_equation_bisection,
+    solve_equation_newton_raphson, solve_polynomial_zero, taylor_series,
 };
 use graphcalc_evaluator::{
     AngleMode, DisplayMode, EvalContext, format_eval_output, format_number,
@@ -99,6 +100,8 @@ fn print_help() {
     println!("  cas collect <var> <expr>");
     println!("  cas factor <var> <expr>");
     println!("  cas solve <var> <expr>");
+    println!("  cas solve-newton <var> <guess> <expr>");
+    println!("  cas solve-bisection <var> <left> <right> <expr>");
     println!("  cas limit <var> <point> <expr>");
     println!("  cas series <var> <about> <order> <expr>");
     println!("  geom distance x1 y1 x2 y2");
@@ -112,6 +115,8 @@ fn print_help() {
     println!("  f(x) = x^2 + a");
     println!("  f(3)");
     println!("  cas diff x x^3 + sin(x)");
+    println!("  cas solve-newton x 1 cos(x) - x");
+    println!("  cas solve-bisection x 0 1 exp(x) - 2");
     println!("  geom distance 0 0 3 4");
 }
 
@@ -139,6 +144,15 @@ fn handle_cas_command(command: &str) {
         eprintln!("cas error: missing operation or expression");
         return;
     };
+
+    if operation == "solve-newton" {
+        handle_newton_command(rest);
+        return;
+    }
+    if operation == "solve-bisection" {
+        handle_bisection_command(rest);
+        return;
+    }
 
     let result = match operation {
         "simplify" => parse_symbolic(rest).map(|expr| simplify(&expr)),
@@ -251,6 +265,86 @@ fn with_variable_and_expr<T>(
         ));
     };
     parse_symbolic(expr_source).and_then(|expr| operation(variable, expr))
+}
+
+fn handle_newton_command(input: &str) {
+    let Some((variable, rest)) = take_token(input) else {
+        eprintln!("cas error: expected `cas solve-newton <var> <guess> <expr>`");
+        return;
+    };
+    let Some((guess, expr_source)) = take_token(rest) else {
+        eprintln!("cas error: expected `cas solve-newton <var> <guess> <expr>`");
+        return;
+    };
+    let guess = match guess.parse::<f64>() {
+        Ok(value) => value,
+        Err(error) => {
+            eprintln!("cas error: invalid Newton-Raphson initial guess: {error}");
+            return;
+        }
+    };
+
+    let result = parse_symbolic(expr_source).and_then(|expr| {
+        solve_equation_newton_raphson(&expr, variable, guess, RootFindingOptions::default())
+    });
+    print_root_result(result);
+}
+
+fn handle_bisection_command(input: &str) {
+    let Some((variable, rest)) = take_token(input) else {
+        eprintln!("cas error: expected `cas solve-bisection <var> <left> <right> <expr>`");
+        return;
+    };
+    let Some((left, rest)) = take_token(rest) else {
+        eprintln!("cas error: expected `cas solve-bisection <var> <left> <right> <expr>`");
+        return;
+    };
+    let Some((right, expr_source)) = take_token(rest) else {
+        eprintln!("cas error: expected `cas solve-bisection <var> <left> <right> <expr>`");
+        return;
+    };
+    let left = match left.parse::<f64>() {
+        Ok(value) => value,
+        Err(error) => {
+            eprintln!("cas error: invalid bisection left endpoint: {error}");
+            return;
+        }
+    };
+    let right = match right.parse::<f64>() {
+        Ok(value) => value,
+        Err(error) => {
+            eprintln!("cas error: invalid bisection right endpoint: {error}");
+            return;
+        }
+    };
+
+    let result = parse_symbolic(expr_source).and_then(|expr| {
+        solve_equation_bisection(&expr, variable, left, right, RootFindingOptions::default())
+    });
+    print_root_result(result);
+}
+
+fn print_root_result(result: Result<RootResult, graphcalc_cas::CasError>) {
+    match result {
+        Ok(result) => {
+            println!("root = {}", format_number(result.root));
+            println!("residual = {}", format_number(result.residual));
+            println!("iterations = {}", result.iterations);
+        }
+        Err(error) => eprintln!("cas error: {error}"),
+    }
+}
+
+fn take_token(input: &str) -> Option<(&str, &str)> {
+    let input = input.trim_start();
+    if input.is_empty() {
+        return None;
+    }
+    let Some(index) = input.find(|character: char| character.is_whitespace()) else {
+        return Some((input, ""));
+    };
+    let (token, rest) = input.split_at(index);
+    Some((token, rest.trim_start()))
 }
 
 fn parse_symbolic(source: &str) -> Result<SymbolicExpr, graphcalc_cas::CasError> {

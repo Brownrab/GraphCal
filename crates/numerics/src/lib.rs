@@ -5,6 +5,7 @@
 //! precision via [`NumericLiteral`].
 
 mod literal;
+mod root_finding;
 
 use std::fmt;
 use std::str::FromStr;
@@ -18,6 +19,10 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 pub use literal::{LiteralParseError, NumericLiteral};
+pub use root_finding::{
+    RootFindingError, RootFindingOptions, RootResult, bisection, newton_raphson, try_bisection,
+    try_newton_raphson,
+};
 
 const INTEGER_EPSILON: f64 = 1e-10;
 const MAX_FACTORIAL: u64 = 500;

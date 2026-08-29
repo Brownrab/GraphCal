@@ -684,7 +684,7 @@ Box plot
 
 Implement
 
-Newton
+Newton-Raphson
 
 Bisection
 
@@ -1240,20 +1240,62 @@ The codebase should remain clean, modular, well-tested, and approachable for ope
 - [x] Git commits organized and descriptive
 - [x] Changes validated on Windows PowerShell
 
+### August 2026: Numerical Root Finding - COMPLETE
+
+**Status**: Newton-Raphson and bisection are implemented for one-dimensional
+real-valued equations.
+
+**Implementation**:
+
+- `crates/numerics/src/root_finding.rs` contains reusable infallible and
+  fallible algorithms.
+- `RootFindingOptions` controls absolute, relative, residual, derivative, and
+  iteration tolerances.
+- `RootResult` reports the estimate, signed residual, and iteration count.
+- `RootFindingError` reports invalid inputs, evaluation failures, non-finite
+  values, zero derivatives, unbracketed intervals, and non-convergence.
+- `crates/cas/src/solver.rs` evaluates symbolic expressions, uses a symbolic
+  derivative for Newton-Raphson where available, and falls back to a central
+  numerical derivative when necessary.
+- Graph root scanning reuses the shared bisection implementation.
+- CLI commands: `cas solve-newton <var> <guess> <expr>` and
+  `cas solve-bisection <var> <left> <right> <expr>`.
+- GUI CAS includes both numerical solve operations.
+
+**Scope limits**:
+
+- A numerical solve returns one root per invocation.
+- Bisection requires a continuous function over a finite sign-changing
+  interval.
+- Newton-Raphson depends on a suitable initial guess and can fail near a zero
+  derivative.
+- Degree 5+ polynomial all-roots discovery, secant, Brent, numerical
+  integration, and optimization remain future work.
+
+**Verification**:
+
+- Unit and integration coverage includes `cos(x) - x`, `exp(x) - 2`, invalid
+  brackets, zero derivatives, callback errors, and numerical-derivative
+  fallback.
+- The workspace must pass `cargo fmt --all -- --check`,
+  `cargo clippy --workspace --all-targets -- -D warnings`, and
+  `cargo test --workspace` before this phase is considered complete.
+
 ### What's Next
 
 **Completed in this session**:
 - ✅ Full symbolic integration
 - ✅ Full equation solving (degree 1-4)
+- ✅ Newton-Raphson and bisection for one-dimensional numerical roots
 - ✅ Advanced documentation
 
 **Future Opportunities** (in priority order):
-1. Numerical methods (Newton-Raphson, bisection) for transcendental equations
-2. System of linear equations (Gaussian elimination)
-3. Complex root support
-4. Degree 5+ polynomial solving via numerical methods
-5. Risch algorithm for complete elementary function integration
-6. Special functions (Bessel, elliptic integrals)
+1. Extend numerical methods with secant and Brent solvers
+2. Numerical integration and optimization
+3. Degree 5+ polynomial and multi-root transcendental searches
+4. System of linear equations (Gaussian elimination)
+5. Complex root support
+6. Risch algorithm and special functions
 
 ---
 
