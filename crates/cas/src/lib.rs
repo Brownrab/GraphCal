@@ -14,10 +14,15 @@ pub use calculus::{
     MAX_TAYLOR_ORDER, differentiate, integrate_advanced, integrate_basic, limit, taylor_series,
 };
 pub use expr::{CasError, SymbolicExpr};
-pub use graphcalc_numerics::{RootFindingError, RootFindingOptions, RootResult};
+pub use graphcalc_numerics::{
+    RootFindingError, RootFindingOptions, RootResult, RootScanOptions, RootScanResult,
+};
 pub use polynomial::{Polynomial, collect_polynomial, factor_polynomial, solve_polynomial_zero};
 pub use simplify::{expand, simplify, substitute};
-pub use solver::{solve_equation, solve_equation_bisection, solve_equation_newton_raphson};
+pub use solver::{
+    solve_equation, solve_equation_all_roots, solve_equation_bisection, solve_equation_brent,
+    solve_equation_newton_raphson, solve_equation_secant,
+};
 
 #[cfg(test)]
 mod tests {
@@ -133,6 +138,61 @@ mod tests {
 
         assert!((result.root - 2.0_f64.ln()).abs() < 1e-9);
         assert!(result.residual.abs() < 1e-10);
+    }
+
+    #[test]
+    fn solves_transcendental_equation_with_secant() {
+        let result = solve_equation_secant(
+            &sym("cos(x) - x"),
+            "x",
+            0.0,
+            1.0,
+            RootFindingOptions::default(),
+        )
+        .unwrap();
+
+        assert!((result.root - 0.739_085_133_2).abs() < 1e-9);
+        assert!(result.residual.abs() < 1e-10);
+    }
+
+    #[test]
+    fn solves_transcendental_equation_with_brent() {
+        let result = solve_equation_brent(
+            &sym("exp(x) - 2"),
+            "x",
+            0.0,
+            1.0,
+            RootFindingOptions::default(),
+        )
+        .unwrap();
+
+        assert!((result.root - 2.0_f64.ln()).abs() < 1e-9);
+        assert!(result.residual.abs() < 1e-10);
+    }
+
+    #[test]
+    fn finds_all_roots_in_a_bounded_interval() {
+        let result = solve_equation_all_roots(
+            &sym("sin(x)"),
+            "x",
+            -4.0,
+            4.0,
+            RootScanOptions {
+                samples: 801,
+                ..RootScanOptions::default()
+            },
+        )
+        .unwrap();
+
+        let roots: Vec<_> = result.roots.iter().map(|root| root.root).collect();
+        assert_eq!(roots.len(), 3);
+        for (root, expected) in
+            roots
+                .into_iter()
+                .zip([-std::f64::consts::PI, 0.0, std::f64::consts::PI])
+        {
+            assert!((root - expected).abs() < 1e-8);
+        }
     }
 
     #[test]

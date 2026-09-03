@@ -561,7 +561,7 @@ impl GraphCalcApp {
             .default_open(true)
             .show(ui, |ui| {
                 let mut variables: Vec<_> = self.context.variables().iter().collect();
-                variables.sort_by(|(left, _), (right, _)| left.cmp(right));
+                variables.sort_by_key(|(name, _)| *name);
                 for (name, value) in variables {
                     ui.horizontal(|ui| {
                         ui.monospace(name);

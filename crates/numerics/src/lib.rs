@@ -20,8 +20,9 @@ use thiserror::Error;
 
 pub use literal::{LiteralParseError, NumericLiteral};
 pub use root_finding::{
-    RootFindingError, RootFindingOptions, RootResult, bisection, newton_raphson, try_bisection,
-    try_newton_raphson,
+    RootFindingError, RootFindingOptions, RootResult, RootScanOptions, RootScanResult, bisection,
+    brent, find_all_roots, newton_raphson, secant, try_bisection, try_brent, try_find_all_roots,
+    try_newton_raphson, try_secant,
 };
 
 const INTEGER_EPSILON: f64 = 1e-10;

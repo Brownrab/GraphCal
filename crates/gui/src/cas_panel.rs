@@ -1,8 +1,9 @@
 use eframe::egui::{self, Color32, ComboBox, RichText};
 use graphcalc_cas::{
-    CasError, MAX_TAYLOR_ORDER, RootFindingOptions, RootResult, SymbolicExpr, collect_polynomial,
-    differentiate, expand, factor_polynomial, integrate_basic, limit, simplify,
-    solve_equation_bisection, solve_equation_newton_raphson, solve_polynomial_zero, taylor_series,
+    CasError, MAX_TAYLOR_ORDER, RootFindingOptions, RootResult, RootScanOptions, RootScanResult,
+    SymbolicExpr, collect_polynomial, differentiate, expand, factor_polynomial, integrate_basic,
+    limit, simplify, solve_equation_all_roots, solve_equation_bisection, solve_equation_brent,
+    solve_equation_newton_raphson, solve_equation_secant, solve_polynomial_zero, taylor_series,
 };
 use graphcalc_evaluator::format_number;
 use graphcalc_parser::parse_expression;
@@ -16,8 +17,10 @@ pub struct CasPanelState {
     series_about: f64,
     series_order: usize,
     numeric_guess: f64,
+    numeric_second_guess: f64,
     numeric_left: f64,
     numeric_right: f64,
+    root_scan_samples: usize,
     status: String,
     status_is_error: bool,
     history: Vec<CasHistoryEntry>,
@@ -33,8 +36,10 @@ impl Default for CasPanelState {
             series_about: 0.0,
             series_order: 3,
             numeric_guess: 1.0,
+            numeric_second_guess: 2.0,
             numeric_left: 0.0,
             numeric_right: 1.0,
+            root_scan_samples: 1_024,
             status: "ready".to_owned(),
             status_is_error: false,
             history: Vec::new(),
@@ -102,13 +107,34 @@ impl CasPanelState {
                         ui.end_row();
                     }
 
-                    if self.operation == CasOperation::SolveBisection {
+                    if self.operation == CasOperation::SolveSecant {
+                        ui.label("first estimate");
+                        ui.add(egui::DragValue::new(&mut self.numeric_guess).speed(0.1));
+                        ui.end_row();
+
+                        ui.label("second estimate");
+                        ui.add(egui::DragValue::new(&mut self.numeric_second_guess).speed(0.1));
+                        ui.end_row();
+                    }
+
+                    if matches!(
+                        self.operation,
+                        CasOperation::SolveBisection
+                            | CasOperation::SolveBrent
+                            | CasOperation::SolveAll
+                    ) {
                         ui.label("left");
                         ui.add(egui::DragValue::new(&mut self.numeric_left).speed(0.1));
                         ui.end_row();
 
                         ui.label("right");
                         ui.add(egui::DragValue::new(&mut self.numeric_right).speed(0.1));
+                        ui.end_row();
+                    }
+
+                    if self.operation == CasOperation::SolveAll {
+                        ui.label("samples");
+                        ui.add(egui::DragValue::new(&mut self.root_scan_samples).speed(1.0));
                         ui.end_row();
                     }
                 });
@@ -151,8 +177,10 @@ impl CasPanelState {
                 series_about: self.series_about,
                 series_order: self.series_order,
                 numeric_guess: self.numeric_guess,
+                numeric_second_guess: self.numeric_second_guess,
                 numeric_left: self.numeric_left,
                 numeric_right: self.numeric_right,
+                root_scan_samples: self.root_scan_samples,
             },
         ) {
             Ok(output) => {
@@ -185,10 +213,13 @@ enum CasOperation {
     Series,
     SolveNewton,
     SolveBisection,
+    SolveSecant,
+    SolveBrent,
+    SolveAll,
 }
 
 impl CasOperation {
-    fn all() -> [Self; 11] {
+    fn all() -> [Self; 14] {
         [
             Self::Simplify,
             Self::Expand,
@@ -201,6 +232,9 @@ impl CasOperation {
             Self::Series,
             Self::SolveNewton,
             Self::SolveBisection,
+            Self::SolveSecant,
+            Self::SolveBrent,
+            Self::SolveAll,
         ]
     }
 
@@ -217,6 +251,9 @@ impl CasOperation {
             Self::Series => "Series",
             Self::SolveNewton => "Solve (Newton-Raphson)",
             Self::SolveBisection => "Solve (Bisection)",
+            Self::SolveSecant => "Solve (Secant)",
+            Self::SolveBrent => "Solve (Brent)",
+            Self::SolveAll => "Find All Roots",
         }
     }
 
@@ -238,8 +275,10 @@ struct CasOperationOptions {
     series_about: f64,
     series_order: usize,
     numeric_guess: f64,
+    numeric_second_guess: f64,
     numeric_left: f64,
     numeric_right: f64,
+    root_scan_samples: usize,
 }
 
 impl Default for CasOperationOptions {
@@ -249,8 +288,10 @@ impl Default for CasOperationOptions {
             series_about: 0.0,
             series_order: 3,
             numeric_guess: 1.0,
+            numeric_second_guess: 2.0,
             numeric_left: 0.0,
             numeric_right: 1.0,
+            root_scan_samples: 1_024,
         }
     }
 }
@@ -315,6 +356,45 @@ fn run_cas_operation(
             .map(format_root_result)
             .map_err(format_cas_error)
         }
+        CasOperation::SolveSecant => {
+            let variable = validate_variable(variable)?;
+            solve_equation_secant(
+                &expr,
+                variable,
+                options.numeric_guess,
+                options.numeric_second_guess,
+                RootFindingOptions::default(),
+            )
+            .map(format_root_result)
+            .map_err(format_cas_error)
+        }
+        CasOperation::SolveBrent => {
+            let variable = validate_variable(variable)?;
+            solve_equation_brent(
+                &expr,
+                variable,
+                options.numeric_left,
+                options.numeric_right,
+                RootFindingOptions::default(),
+            )
+            .map(format_root_result)
+            .map_err(format_cas_error)
+        }
+        CasOperation::SolveAll => {
+            let variable = validate_variable(variable)?;
+            solve_equation_all_roots(
+                &expr,
+                variable,
+                options.numeric_left,
+                options.numeric_right,
+                RootScanOptions {
+                    samples: options.root_scan_samples,
+                    ..RootScanOptions::default()
+                },
+            )
+            .map(format_root_scan_result)
+            .map_err(format_cas_error)
+        }
         CasOperation::Limit => {
             let variable = validate_variable(variable)?;
             format_symbolic_result(limit(&expr, variable, options.limit_point))
@@ -364,6 +444,32 @@ fn format_root_result(result: RootResult) -> String {
         format_number(result.residual),
         result.iterations
     )
+}
+
+fn format_root_scan_result(result: RootScanResult) -> String {
+    let mut output = if result.roots.is_empty() {
+        "no roots found".to_owned()
+    } else {
+        result
+            .roots
+            .iter()
+            .enumerate()
+            .map(|(index, root)| {
+                format!(
+                    "root[{index}] = {} (residual = {}, iterations = {})",
+                    format_number(root.root),
+                    format_number(root.residual),
+                    root.iterations
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    output.push_str(&format!(
+        "\nsamples = {}\nskipped samples = {}",
+        result.samples, result.skipped_samples
+    ));
+    output
 }
 
 fn format_cas_error(error: CasError) -> String {

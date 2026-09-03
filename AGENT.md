@@ -682,7 +682,7 @@ Box plot
 
 # Numerical Methods
 
-Implement
+Implemented
 
 Newton-Raphson
 
@@ -691,6 +691,10 @@ Bisection
 Secant
 
 Brent
+
+Bounded all-roots scanning
+
+Next
 
 Interpolation
 
@@ -1062,11 +1066,15 @@ plugin initiatives. Work should be delivered in the following order:
    - Keep formatting separate from arithmetic and test both independently.
 
 2. **Numerical methods crate or module**
-   - Implement Newton, bisection, secant, Brent, numerical integration, and
-     optimization behind reusable APIs.
+   - Newton, bisection, secant, Brent, and bounded all-roots scans are
+     implemented behind reusable APIs.
+   - Add numerical integration and optimization behind the same diagnostic
+     result model.
    - Every solver must expose convergence, iteration, residual, and failure
      information.
-   - Integrate these APIs into degree 5+ polynomial and transcendental solving.
+   - Improve bounded scans with adaptive subdivision and explicit
+     discontinuity classification for degree 5+ polynomial and transcendental
+     searches.
 
 3. **Cross-layer graph/CAS behavior**
    - Reuse numerical methods for graph roots, extrema, intersections, and area.
@@ -1242,8 +1250,8 @@ The codebase should remain clean, modular, well-tested, and approachable for ope
 
 ### August 2026: Numerical Root Finding - COMPLETE
 
-**Status**: Newton-Raphson and bisection are implemented for one-dimensional
-real-valued equations.
+**Status**: Newton-Raphson, secant, bisection, Brent, and bounded all-roots
+scanning are implemented for one-dimensional real-valued equations.
 
 **Implementation**:
 
@@ -1252,31 +1260,40 @@ real-valued equations.
 - `RootFindingOptions` controls absolute, relative, residual, derivative, and
   iteration tolerances.
 - `RootResult` reports the estimate, signed residual, and iteration count.
+- `RootScanOptions` controls bounded scan density, refinement options, and
+  root deduplication. `RootScanResult` returns distinct roots in ascending
+  order and reports skipped undefined grid samples.
 - `RootFindingError` reports invalid inputs, evaluation failures, non-finite
-  values, zero derivatives, unbracketed intervals, and non-convergence.
+  values, zero derivatives, secant denominator failures, unbracketed
+  intervals, and non-convergence.
 - `crates/cas/src/solver.rs` evaluates symbolic expressions, uses a symbolic
   derivative for Newton-Raphson where available, and falls back to a central
   numerical derivative when necessary.
 - Graph root scanning reuses the shared bisection implementation.
-- CLI commands: `cas solve-newton <var> <guess> <expr>` and
-  `cas solve-bisection <var> <left> <right> <expr>`.
-- GUI CAS includes both numerical solve operations.
+- CLI commands: `cas solve-newton`, `cas solve-secant`, `cas solve-bisection`,
+  `cas solve-brent`, and `cas solve-all`.
+- GUI CAS includes all five numerical solve/search operations.
 
 **Scope limits**:
 
-- A numerical solve returns one root per invocation.
-- Bisection requires a continuous function over a finite sign-changing
-  interval.
+- Newton-Raphson and secant are not bracketed; both depend on useful initial
+  estimates, and secant can fail when consecutive function values are equal.
+- Bisection and Brent require a continuous function over a finite
+  sign-changing interval.
 - Newton-Raphson depends on a suitable initial guess and can fail near a zero
   derivative.
-- Degree 5+ polynomial all-roots discovery, secant, Brent, numerical
-  integration, and optimization remain future work.
+- All-roots scanning is finite and sample-based. It refines sign changes with
+  Brent and checks local quadratic candidates for repeated roots, but cannot
+  prove that every root of an arbitrary oscillatory or discontinuous function
+  was found.
+- Exact symbolic solving for degree 5+ polynomials, numerical integration,
+  and optimization remain future work.
 
 **Verification**:
 
-- Unit and integration coverage includes `cos(x) - x`, `exp(x) - 2`, invalid
-  brackets, zero derivatives, callback errors, and numerical-derivative
-  fallback.
+- Unit and integration coverage includes Newton, secant, bisection, Brent,
+  all-roots scans, repeated roots, skipped undefined samples, discontinuity
+  rejection, callback errors, and numerical-derivative fallback.
 - The workspace must pass `cargo fmt --all -- --check`,
   `cargo clippy --workspace --all-targets -- -D warnings`, and
   `cargo test --workspace` before this phase is considered complete.
@@ -1286,16 +1303,15 @@ real-valued equations.
 **Completed in this session**:
 - ✅ Full symbolic integration
 - ✅ Full equation solving (degree 1-4)
-- ✅ Newton-Raphson and bisection for one-dimensional numerical roots
+- ✅ Newton-Raphson, secant, bisection, Brent, and bounded all-roots scanning
 - ✅ Advanced documentation
 
 **Future Opportunities** (in priority order):
-1. Extend numerical methods with secant and Brent solvers
-2. Numerical integration and optimization
-3. Degree 5+ polynomial and multi-root transcendental searches
+1. Numerical integration and optimization
+2. Adaptive multi-root scans and discontinuity classification
+3. Exact degree 5+ polynomial solving and complex root support
 4. System of linear equations (Gaussian elimination)
-5. Complex root support
-6. Risch algorithm and special functions
+5. Risch algorithm and special functions
 
 ---
 

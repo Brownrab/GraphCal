@@ -1,7 +1,10 @@
 use std::collections::HashMap;
 
 use graphcalc_ast::BinaryOp;
-use graphcalc_numerics::{RootFindingOptions, RootResult, try_bisection, try_newton_raphson};
+use graphcalc_numerics::{
+    RootFindingOptions, RootResult, RootScanOptions, RootScanResult, find_all_roots, try_bisection,
+    try_brent, try_newton_raphson, try_secant,
+};
 use num_traits::ToPrimitive;
 
 use crate::calculus::differentiate;
@@ -44,7 +47,7 @@ pub fn solve_equation(expr: &SymbolicExpr, variable: &str) -> Result<Vec<f64>, C
 
     // For transcendental equations, fall back to error
     Err(CasError::UnsupportedOperation(
-        "equation is not polynomial, rational, or radical; use a numerical root solver with an initial guess or bracket".to_owned(),
+        "equation is not polynomial, rational, or radical; use a numerical root solver with estimates or a bounded interval".to_owned(),
     ))
 }
 
@@ -145,6 +148,80 @@ pub fn solve_equation_bisection(
 ) -> Result<RootResult, CasError> {
     let function = |x| evaluate_numeric_at(expr, variable, x);
     Ok(try_bisection(function, left, right, options)?)
+}
+
+/// Solves an equation with the secant method from two initial estimates.
+///
+/// Secant does not require a symbolic derivative, but unlike bracketed methods
+/// it may diverge or encounter identical function values.
+///
+/// # Errors
+///
+/// Returns a [`CasError`] when the expression cannot be evaluated or the
+/// numerical method does not converge.
+pub fn solve_equation_secant(
+    expr: &SymbolicExpr,
+    variable: &str,
+    first: f64,
+    second: f64,
+    options: RootFindingOptions,
+) -> Result<RootResult, CasError> {
+    let function = |x| evaluate_numeric_at(expr, variable, x);
+    Ok(try_secant(function, first, second, options)?)
+}
+
+/// Solves an equation with Brent's method on a sign-changing interval.
+///
+/// Brent's method retains a bracket like bisection while using safeguarded
+/// interpolation steps, so it is normally faster than bisection when the
+/// interval is known to contain a sign-changing root.
+///
+/// # Errors
+///
+/// Returns a [`CasError`] when the expression cannot be evaluated, the
+/// interval does not bracket a root, or the method does not converge.
+pub fn solve_equation_brent(
+    expr: &SymbolicExpr,
+    variable: &str,
+    left: f64,
+    right: f64,
+    options: RootFindingOptions,
+) -> Result<RootResult, CasError> {
+    let function = |x| evaluate_numeric_at(expr, variable, x);
+    Ok(try_brent(function, left, right, options)?)
+}
+
+/// Finds distinct real roots of an equation in a bounded interval.
+///
+/// The interval is sampled uniformly, and each sign-changing subinterval is
+/// refined with Brent's method. Grid points where the expression is undefined
+/// are skipped and reported through [`RootScanResult::skipped_samples`]. The
+/// result is therefore a bounded numerical search rather than a proof that an
+/// arbitrary oscillatory expression has no additional roots.
+///
+/// # Errors
+///
+/// Returns a [`CasError`] for invalid scan options or when the expression
+/// cannot be evaluated at any grid sample.
+pub fn solve_equation_all_roots(
+    expr: &SymbolicExpr,
+    variable: &str,
+    left: f64,
+    right: f64,
+    options: RootScanOptions,
+) -> Result<RootScanResult, CasError> {
+    let result = find_all_roots(
+        |x| evaluate_numeric_at(expr, variable, x).unwrap_or(f64::NAN),
+        left,
+        right,
+        options,
+    )?;
+    if result.skipped_samples == result.samples {
+        return Err(CasError::UnsupportedOperation(
+            "could not evaluate the expression at any root-scan sample".to_owned(),
+        ));
+    }
+    Ok(result)
 }
 
 /// Solves polynomial equations up to degree 4.

@@ -2,9 +2,10 @@ use std::io::{self, Write};
 use std::process::ExitCode;
 
 use graphcalc_cas::{
-    RootFindingOptions, RootResult, SymbolicExpr, collect_polynomial, differentiate, expand,
-    factor_polynomial, integrate_basic, limit, simplify, solve_equation_bisection,
-    solve_equation_newton_raphson, solve_polynomial_zero, taylor_series,
+    RootFindingOptions, RootResult, RootScanOptions, RootScanResult, SymbolicExpr,
+    collect_polynomial, differentiate, expand, factor_polynomial, integrate_basic, limit, simplify,
+    solve_equation_all_roots, solve_equation_bisection, solve_equation_brent,
+    solve_equation_newton_raphson, solve_equation_secant, solve_polynomial_zero, taylor_series,
 };
 use graphcalc_evaluator::{
     AngleMode, DisplayMode, EvalContext, format_eval_output, format_number,
@@ -101,7 +102,10 @@ fn print_help() {
     println!("  cas factor <var> <expr>");
     println!("  cas solve <var> <expr>");
     println!("  cas solve-newton <var> <guess> <expr>");
+    println!("  cas solve-secant <var> <first> <second> <expr>");
     println!("  cas solve-bisection <var> <left> <right> <expr>");
+    println!("  cas solve-brent <var> <left> <right> <expr>");
+    println!("  cas solve-all <var> <left> <right> <samples> <expr>");
     println!("  cas limit <var> <point> <expr>");
     println!("  cas series <var> <about> <order> <expr>");
     println!("  geom distance x1 y1 x2 y2");
@@ -116,13 +120,16 @@ fn print_help() {
     println!("  f(3)");
     println!("  cas diff x x^3 + sin(x)");
     println!("  cas solve-newton x 1 cos(x) - x");
+    println!("  cas solve-secant x 0 1 cos(x) - x");
     println!("  cas solve-bisection x 0 1 exp(x) - 2");
+    println!("  cas solve-brent x 0 1 exp(x) - 2");
+    println!("  cas solve-all x -7 7 2001 sin(x)");
     println!("  geom distance 0 0 3 4");
 }
 
 fn print_variables(context: &EvalContext) {
     let mut variables: Vec<_> = context.variables().iter().collect();
-    variables.sort_by(|(left, _), (right, _)| left.cmp(right));
+    variables.sort_by_key(|(name, _)| *name);
     for (name, value) in variables {
         println!(
             "{name} = {}",
@@ -133,7 +140,7 @@ fn print_variables(context: &EvalContext) {
 
 fn print_functions(context: &EvalContext) {
     let mut functions: Vec<_> = context.functions().iter().collect();
-    functions.sort_by(|(left, _), (right, _)| left.cmp(right));
+    functions.sort_by_key(|(name, _)| *name);
     for (name, function) in functions {
         println!("{name}/{}", function.parameters.len());
     }
@@ -151,6 +158,18 @@ fn handle_cas_command(command: &str) {
     }
     if operation == "solve-bisection" {
         handle_bisection_command(rest);
+        return;
+    }
+    if operation == "solve-secant" {
+        handle_secant_command(rest);
+        return;
+    }
+    if operation == "solve-brent" {
+        handle_brent_command(rest);
+        return;
+    }
+    if operation == "solve-all" {
+        handle_all_roots_command(rest);
         return;
     }
 
@@ -324,12 +343,159 @@ fn handle_bisection_command(input: &str) {
     print_root_result(result);
 }
 
+fn handle_secant_command(input: &str) {
+    let Some((variable, rest)) = take_token(input) else {
+        eprintln!("cas error: expected `cas solve-secant <var> <first> <second> <expr>`");
+        return;
+    };
+    let Some((first, rest)) = take_token(rest) else {
+        eprintln!("cas error: expected `cas solve-secant <var> <first> <second> <expr>`");
+        return;
+    };
+    let Some((second, expr_source)) = take_token(rest) else {
+        eprintln!("cas error: expected `cas solve-secant <var> <first> <second> <expr>`");
+        return;
+    };
+    let first = match first.parse::<f64>() {
+        Ok(value) => value,
+        Err(error) => {
+            eprintln!("cas error: invalid first secant estimate: {error}");
+            return;
+        }
+    };
+    let second = match second.parse::<f64>() {
+        Ok(value) => value,
+        Err(error) => {
+            eprintln!("cas error: invalid second secant estimate: {error}");
+            return;
+        }
+    };
+
+    let result = parse_symbolic(expr_source).and_then(|expr| {
+        solve_equation_secant(
+            &expr,
+            variable,
+            first,
+            second,
+            RootFindingOptions::default(),
+        )
+    });
+    print_root_result(result);
+}
+
+fn handle_brent_command(input: &str) {
+    let Some((variable, rest)) = take_token(input) else {
+        eprintln!("cas error: expected `cas solve-brent <var> <left> <right> <expr>`");
+        return;
+    };
+    let Some((left, rest)) = take_token(rest) else {
+        eprintln!("cas error: expected `cas solve-brent <var> <left> <right> <expr>`");
+        return;
+    };
+    let Some((right, expr_source)) = take_token(rest) else {
+        eprintln!("cas error: expected `cas solve-brent <var> <left> <right> <expr>`");
+        return;
+    };
+    let left = match left.parse::<f64>() {
+        Ok(value) => value,
+        Err(error) => {
+            eprintln!("cas error: invalid Brent left endpoint: {error}");
+            return;
+        }
+    };
+    let right = match right.parse::<f64>() {
+        Ok(value) => value,
+        Err(error) => {
+            eprintln!("cas error: invalid Brent right endpoint: {error}");
+            return;
+        }
+    };
+
+    let result = parse_symbolic(expr_source).and_then(|expr| {
+        solve_equation_brent(&expr, variable, left, right, RootFindingOptions::default())
+    });
+    print_root_result(result);
+}
+
+fn handle_all_roots_command(input: &str) {
+    let Some((variable, rest)) = take_token(input) else {
+        eprintln!("cas error: expected `cas solve-all <var> <left> <right> <samples> <expr>`");
+        return;
+    };
+    let Some((left, rest)) = take_token(rest) else {
+        eprintln!("cas error: expected `cas solve-all <var> <left> <right> <samples> <expr>`");
+        return;
+    };
+    let Some((right, rest)) = take_token(rest) else {
+        eprintln!("cas error: expected `cas solve-all <var> <left> <right> <samples> <expr>`");
+        return;
+    };
+    let Some((samples, expr_source)) = take_token(rest) else {
+        eprintln!("cas error: expected `cas solve-all <var> <left> <right> <samples> <expr>`");
+        return;
+    };
+    let left = match left.parse::<f64>() {
+        Ok(value) => value,
+        Err(error) => {
+            eprintln!("cas error: invalid root-scan left endpoint: {error}");
+            return;
+        }
+    };
+    let right = match right.parse::<f64>() {
+        Ok(value) => value,
+        Err(error) => {
+            eprintln!("cas error: invalid root-scan right endpoint: {error}");
+            return;
+        }
+    };
+    let samples = match samples.parse::<usize>() {
+        Ok(value) => value,
+        Err(error) => {
+            eprintln!("cas error: invalid root-scan sample count: {error}");
+            return;
+        }
+    };
+
+    let result = parse_symbolic(expr_source).and_then(|expr| {
+        solve_equation_all_roots(
+            &expr,
+            variable,
+            left,
+            right,
+            RootScanOptions {
+                samples,
+                ..RootScanOptions::default()
+            },
+        )
+    });
+    print_root_scan_result(result);
+}
+
 fn print_root_result(result: Result<RootResult, graphcalc_cas::CasError>) {
     match result {
         Ok(result) => {
             println!("root = {}", format_number(result.root));
             println!("residual = {}", format_number(result.residual));
             println!("iterations = {}", result.iterations);
+        }
+        Err(error) => eprintln!("cas error: {error}"),
+    }
+}
+
+fn print_root_scan_result(result: Result<RootScanResult, graphcalc_cas::CasError>) {
+    match result {
+        Ok(result) => {
+            if result.roots.is_empty() {
+                println!("roots = none");
+            } else {
+                for (index, root) in result.roots.iter().enumerate() {
+                    println!("root[{index}] = {}", format_number(root.root));
+                    println!("residual[{index}] = {}", format_number(root.residual));
+                    println!("iterations[{index}] = {}", root.iterations);
+                }
+            }
+            println!("samples = {}", result.samples);
+            println!("skipped samples = {}", result.skipped_samples);
         }
         Err(error) => eprintln!("cas error: {error}"),
     }
