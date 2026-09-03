@@ -226,11 +226,28 @@ pub fn solve_polynomial_zero(expr: &SymbolicExpr, variable: &str) -> Result<Vec<
     let roots = match polynomial.degree() {
         None | Some(0) => Vec::new(),
         Some(1) => {
-            let c0 = polynomial.coefficient(0).to_f64().unwrap_or(0.0);
-            let c1 = polynomial.coefficient(1).to_f64().unwrap_or(1.0);
-            vec![-c0 / c1]
+            let root = (-polynomial.coefficient(0) / polynomial.coefficient(1))
+                .to_f64()
+                .ok_or_else(|| {
+                    CasError::UnsupportedOperation(
+                        "linear root is outside the f64 range".to_owned(),
+                    )
+                })?;
+            vec![root]
         }
-        Some(2) => solve_quadratic(&polynomial)?,
+        Some(2) => match exact_quadratic_roots(&polynomial) {
+            Some(roots) => roots
+                .into_iter()
+                .map(|root| {
+                    root.to_f64().ok_or_else(|| {
+                        CasError::UnsupportedOperation(
+                            "quadratic root is outside the f64 range".to_owned(),
+                        )
+                    })
+                })
+                .collect::<Result<Vec<_>, _>>()?,
+            None => solve_quadratic(&polynomial)?,
+        },
         Some(degree) => {
             return Err(CasError::UnsupportedOperation(format!(
                 "polynomial solving implemented up to degree 2, found degree {degree}"
@@ -265,7 +282,14 @@ pub fn factor_polynomial(expr: &SymbolicExpr, variable: &str) -> Result<Symbolic
     }
 
     let leading = polynomial.coefficient(degree);
-    let roots = solve_polynomial_zero(expr, variable)?;
+    let exact_roots = match degree {
+        1 => Some(vec![-polynomial.coefficient(0) / polynomial.coefficient(1)]),
+        2 => exact_quadratic_roots(&polynomial),
+        _ => None,
+    };
+    let Some(roots) = exact_roots else {
+        return Ok(polynomial.to_expression(variable));
+    };
     if roots.is_empty() {
         return Ok(polynomial.to_expression(variable));
     }
@@ -277,12 +301,11 @@ pub fn factor_polynomial(expr: &SymbolicExpr, variable: &str) -> Result<Symbolic
     };
 
     for root in roots {
-        let root_rational = BigRational::from_float(root).unwrap_or_else(Zero::zero);
         result = mul(
             result,
             sub(
                 SymbolicExpr::symbol(variable),
-                SymbolicExpr::rational(root_rational),
+                SymbolicExpr::rational(root),
             ),
         );
     }
@@ -373,6 +396,26 @@ fn polynomial_term(coefficient: BigRational, degree: usize, variable: &str) -> S
     } else {
         mul(SymbolicExpr::rational(coefficient), variable_expr)
     }
+}
+
+fn exact_quadratic_roots(polynomial: &Polynomial) -> Option<Vec<BigRational>> {
+    let a = polynomial.coefficient(2);
+    let b = polynomial.coefficient(1);
+    let c = polynomial.coefficient(0);
+    let four = BigRational::from_integer(4.into());
+    let discriminant = &b * &b - four * &a * &c;
+    if discriminant.is_negative() {
+        return Some(Vec::new());
+    }
+    let sqrt_disc = crate::expr::perfect_rational_sqrt(&discriminant)?;
+    let two_a = BigRational::from_integer(2.into()) * a;
+    if two_a.is_zero() {
+        return None;
+    }
+    let mut roots = vec![(-&b - &sqrt_disc) / &two_a, (-b + sqrt_disc) / two_a];
+    roots.sort_by(|lhs, rhs| lhs.cmp(rhs));
+    roots.dedup();
+    Some(roots)
 }
 
 fn solve_quadratic(polynomial: &Polynomial) -> Result<Vec<f64>, CasError> {

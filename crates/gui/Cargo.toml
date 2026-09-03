@@ -12,4 +12,5 @@ graphcalc-cas.workspace = true
 graphcalc-evaluator.workspace = true
 graphcalc-graph.workspace = true
 graphcalc-geometry.workspace = true
+graphcalc-numerics.workspace = true
 graphcalc-parser.workspace = true

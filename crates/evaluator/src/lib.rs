@@ -1,9 +1,7 @@
 //! Numerical evaluator for GraphCalc expression trees.
 //!
-//! The evaluator currently operates on finite `f64` real values. The public
-//! API is shaped so future exact integers, rationals, decimals, complex values,
-//! and intervals can be added without coupling the parser or graph layer to UI
-//! concerns.
+//! Arithmetic stays exact for integers and rationals. Transcendental functions
+//! and mixed exact/real operations convert through [`Number::to_approximate_f64`].
 
 use std::collections::HashMap;
 use std::fmt;
@@ -55,7 +53,8 @@ impl EvalOutput {
     /// ```
     #[must_use]
     pub fn value(&self) -> Option<f64> {
-        self.number_value().map(|value| value.to_f64())
+        self.number_value()
+            .and_then(|value| value.to_approximate_f64().ok())
     }
 
     /// Returns the numeric value without converting it to `f64`.
@@ -242,10 +241,10 @@ impl EvalContext {
     ///
     /// let mut context = EvalContext::new();
     /// context.set_variable("x", 2.0).unwrap();
-    /// assert_eq!(context.variables().get("x"), Some(&Number::Integer(2)));
+    /// assert!(context.variables().get("x").unwrap().is_approximate());
     /// ```
     pub fn set_variable(&mut self, name: impl Into<String>, value: f64) -> Result<(), EvalError> {
-        self.set_numeric_variable(name, Number::from_f64(value)?)
+        self.set_numeric_variable(name, Number::from_approximate_f64(value)?)
     }
 
     /// Assigns a numeric value in the context without forcing it through `f64`.
@@ -495,7 +494,7 @@ impl EvalContext {
                 Ok(inverse_trig(&x, context.angle_mode, "acos", f64::acos)?)
             })?,
             "atan" => self.unary(args, depth, name, |context, x| {
-                Number::from_f64(context.angle_mode.from_radians(x.to_f64().atan()))
+                Number::from_approximate_f64(context.angle_mode.from_radians(x.to_approximate_f64()?.atan()))
                     .map_err(Into::into)
             })?,
             "sinh" => self.unary(args, depth, name, |_context, x| {
@@ -523,16 +522,16 @@ impl EvalContext {
                 unary_real(&x, "cbrt", f64::cbrt).map_err(Into::into)
             })?,
             "abs" => self.unary(args, depth, name, |_context, x| {
-                unary_real(&x, "abs", f64::abs).map_err(Into::into)
+                x.abs_checked().map_err(Into::into)
             })?,
             "floor" => self.unary(args, depth, name, |_context, x| {
-                unary_real(&x, "floor", f64::floor).map_err(Into::into)
+                x.floor_checked().map_err(Into::into)
             })?,
             "ceil" => self.unary(args, depth, name, |_context, x| {
-                unary_real(&x, "ceil", f64::ceil).map_err(Into::into)
+                x.ceil_checked().map_err(Into::into)
             })?,
             "round" => self.unary(args, depth, name, |_context, x| {
-                unary_real(&x, "round", f64::round).map_err(Into::into)
+                x.round_checked().map_err(Into::into)
             })?,
             "factorial" => self.unary(args, depth, name, |_context, x| {
                 x.factorial_checked().map_err(Into::into)
@@ -609,10 +608,10 @@ impl EvalContext {
 
         let mut values = args.iter().map(|arg| self.eval_numeric(arg, depth));
         let first = values.next().expect("args is not empty")?;
-        let result = values.try_fold(first.to_f64(), |acc, value| {
-            Ok::<_, EvalError>(operation(acc, value?.to_f64()))
+        let result = values.try_fold(first.to_approximate_f64()?, |acc, value| {
+            Ok::<_, EvalError>(operation(acc, value?.to_approximate_f64()?))
         })?;
-        Ok(Number::from_f64(result)?)
+        Ok(Number::from_approximate_f64(result)?)
     }
 
     fn eval_log(&mut self, args: &[Expr], depth: usize) -> Result<Number, EvalError> {
@@ -627,10 +626,12 @@ impl EvalContext {
                 let base = self.eval_numeric(&args[1], depth)?;
                 ensure_positive("log", &value)?;
                 ensure_positive("log base", &base)?;
-                if (base.to_f64() - 1.0).abs() < f64::EPSILON {
+                if (base.to_approximate_f64()? - 1.0).abs() < f64::EPSILON {
                     return Err(NumericError::DomainError("log base cannot be 1".to_owned()).into());
                 }
-                Ok(Number::from_f64(value.to_f64().log(base.to_f64()))?)
+                Ok(Number::from_approximate_f64(
+                    value.to_approximate_f64()?.log(base.to_approximate_f64()?),
+                )?)
             }
             found => Err(EvalError::Arity {
                 name: "log".to_owned(),
@@ -670,7 +671,7 @@ pub fn format_eval_output(output: &EvalOutput, mode: DisplayMode) -> String {
 /// ```
 #[must_use]
 pub fn format_number(value: f64) -> String {
-    match Number::from_f64(value) {
+    match Number::from_approximate_f64(value) {
         Ok(value) => format_numeric_number(&value, DisplayMode::Decimal),
         Err(_) => value.to_string(),
     }
@@ -765,5 +766,15 @@ mod tests {
 
         let call = parse_expression("f(3)").unwrap();
         assert_eq!(context.evaluate(&call).unwrap().value(), Some(14.0));
+    }
+
+    #[test]
+    fn abs_of_integer_stays_exact() {
+        let expr = parse_expression("abs(-12)").unwrap();
+        let mut context = EvalContext::new();
+        assert_eq!(
+            context.evaluate(&expr).unwrap().number_value(),
+            Some(Number::Integer(12))
+        );
     }
 }

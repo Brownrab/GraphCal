@@ -2,9 +2,13 @@ use std::collections::HashMap;
 
 use graphcalc_ast::{BinaryOp, UnaryOp};
 use graphcalc_numerics::{QuadratureOptions, QuadratureResult, try_adaptive_simpson};
+use num_bigint::BigInt;
+use num_rational::BigRational;
 use num_traits::One;
 
-use crate::expr::{CasError, SymbolicExpr, add, approx_zero, div, is_integer, mul, neg, pow, sub};
+use crate::expr::{
+    CasError, SymbolicExpr, add, approx_zero, div, is_integer, is_one, mul, neg, pow, sub,
+};
 use crate::simplify::{require_nonzero, simplify, substitute};
 use crate::solver::evaluate_numeric_at;
 
@@ -118,7 +122,7 @@ pub fn integrate_numerical(
 /// let expr = SymbolicExpr::Binary {
 ///     op: graphcalc_ast::BinaryOp::Pow,
 ///     lhs: SymbolicExpr::symbol("x").boxed(),
-///     rhs: SymbolicExpr::number(2.0).boxed(),
+///     rhs: SymbolicExpr::integer(2).boxed(),
 /// };
 /// let value = integrate_definite(&expr, "x", 0.0, 2.0).unwrap();
 /// assert!((value - 8.0 / 3.0).abs() < 1e-8);
@@ -154,12 +158,16 @@ pub fn integrate_definite(
 /// ```
 /// use graphcalc_cas::{limit, SymbolicExpr};
 ///
-/// let result = limit(&SymbolicExpr::symbol("x"), "x", 2.0).unwrap();
+/// let result = limit(&SymbolicExpr::symbol("x"), "x", &SymbolicExpr::integer(2)).unwrap();
 /// assert_eq!(result.to_string(), "2");
 /// ```
-pub fn limit(expr: &SymbolicExpr, variable: &str, point: f64) -> Result<SymbolicExpr, CasError> {
+pub fn limit(
+    expr: &SymbolicExpr,
+    variable: &str,
+    point: &SymbolicExpr,
+) -> Result<SymbolicExpr, CasError> {
     let mut substitutions = HashMap::new();
-    substitutions.insert(variable.to_owned(), SymbolicExpr::number(point));
+    substitutions.insert(variable.to_owned(), point.clone());
     let candidate = substitute(expr, &substitutions);
     reject_obvious_zero_division(&candidate)?;
     Ok(simplify(&candidate))
@@ -176,13 +184,13 @@ pub fn limit(expr: &SymbolicExpr, variable: &str, point: f64) -> Result<Symbolic
 /// ```
 /// use graphcalc_cas::{taylor_series, SymbolicExpr};
 ///
-/// let series = taylor_series(&SymbolicExpr::call("exp", vec![SymbolicExpr::symbol("x")]), "x", 0.0, 2).unwrap();
+/// let series = taylor_series(&SymbolicExpr::call("exp", vec![SymbolicExpr::symbol("x")]), "x", &SymbolicExpr::zero(), 2).unwrap();
 /// assert_eq!(series.to_string(), "1 + x + 1/2*x^2");
 /// ```
 pub fn taylor_series(
     expr: &SymbolicExpr,
     variable: &str,
-    about: f64,
+    about: &SymbolicExpr,
     order: usize,
 ) -> Result<SymbolicExpr, CasError> {
     if order > MAX_TAYLOR_ORDER {
@@ -192,22 +200,19 @@ pub fn taylor_series(
     }
 
     let mut derivative = expr.clone();
-    let mut result = SymbolicExpr::number(0.0);
+    let mut result = SymbolicExpr::zero();
 
     for n in 0..=order {
         let value_at_about = limit(&derivative, variable, about)?;
-        let coefficient = div(value_at_about, SymbolicExpr::number(factorial(n)));
+        let coefficient = div(value_at_about, SymbolicExpr::from_bigint(factorial(n)));
         let term = if n == 0 {
             coefficient
         } else {
-            let offset = simplify(&sub(
-                SymbolicExpr::symbol(variable),
-                SymbolicExpr::number(about),
-            ));
+            let offset = simplify(&sub(SymbolicExpr::symbol(variable), about.clone()));
             let power = if n == 1 {
                 offset
             } else {
-                pow(offset, SymbolicExpr::number(n as f64))
+                pow(offset, SymbolicExpr::integer(n as i64))
             };
             mul(coefficient, power)
         };
@@ -220,12 +225,12 @@ pub fn taylor_series(
 
 fn differentiate_inner(expr: &SymbolicExpr, variable: &str) -> Result<SymbolicExpr, CasError> {
     match expr {
-        SymbolicExpr::Number(_) => Ok(SymbolicExpr::number(0.0)),
-        SymbolicExpr::Symbol(name) => Ok(SymbolicExpr::number(if name == variable {
-            1.0
+        SymbolicExpr::Number(_) => Ok(SymbolicExpr::zero()),
+        SymbolicExpr::Symbol(name) => Ok(if name == variable {
+            SymbolicExpr::one()
         } else {
-            0.0
-        })),
+            SymbolicExpr::zero()
+        }),
         SymbolicExpr::Unary { op, rhs } => match op {
             UnaryOp::Pos => differentiate_inner(rhs, variable),
             UnaryOp::Neg => Ok(neg(differentiate_inner(rhs, variable)?)),
@@ -252,7 +257,7 @@ fn differentiate_binary(
         BinaryOp::Mul => add(mul(dl, rhs.clone()), mul(lhs.clone(), dr)),
         BinaryOp::Div => div(
             sub(mul(dl, rhs.clone()), mul(lhs.clone(), dr)),
-            pow(rhs.clone(), SymbolicExpr::number(2.0)),
+            pow(rhs.clone(), SymbolicExpr::integer(2)),
         ),
         BinaryOp::Pow => differentiate_power(lhs, rhs, dl, dr),
         BinaryOp::Rem => {
@@ -269,12 +274,10 @@ fn differentiate_power(
     d_base: SymbolicExpr,
     d_exponent: SymbolicExpr,
 ) -> SymbolicExpr {
-    if let Some(value) = exponent.as_f64() {
+    if let Some(value) = exponent.as_number() {
+        let decremented = SymbolicExpr::rational(value - BigRational::one());
         return mul(
-            mul(
-                SymbolicExpr::number(value),
-                pow(base.clone(), SymbolicExpr::number(value - 1.0)),
-            ),
+            mul(SymbolicExpr::rational(value.clone()), pow(base.clone(), decremented)),
             d_base,
         );
     }
@@ -307,14 +310,14 @@ fn differentiate_function(
         "cos" => neg(SymbolicExpr::call("sin", vec![arg])),
         "tan" => pow(
             SymbolicExpr::call("sec", vec![arg]),
-            SymbolicExpr::number(2.0),
+            SymbolicExpr::integer(2),
         ),
         "exp" => SymbolicExpr::call("exp", vec![arg]),
-        "ln" => div(SymbolicExpr::number(1.0), arg),
+        "ln" => div(SymbolicExpr::one(), arg),
         "sqrt" => div(
-            SymbolicExpr::number(1.0),
+            SymbolicExpr::one(),
             mul(
-                SymbolicExpr::number(2.0),
+                SymbolicExpr::integer(2),
                 SymbolicExpr::call("sqrt", vec![arg]),
             ),
         ),
@@ -335,8 +338,8 @@ fn integrate_inner(expr: &SymbolicExpr, variable: &str) -> Result<SymbolicExpr, 
             SymbolicExpr::symbol(variable),
         )),
         SymbolicExpr::Symbol(name) if name == variable => Ok(div(
-            pow(SymbolicExpr::symbol(variable), SymbolicExpr::number(2.0)),
-            SymbolicExpr::number(2.0),
+            pow(SymbolicExpr::symbol(variable), SymbolicExpr::integer(2)),
+            SymbolicExpr::integer(2),
         )),
         SymbolicExpr::Symbol(_) => Ok(mul(expr.clone(), SymbolicExpr::symbol(variable))),
         SymbolicExpr::Unary {
@@ -605,8 +608,11 @@ fn integrate_basic_composition(
             argument.clone(),
         ),
         "sqrt" => mul(
-            SymbolicExpr::number(2.0 / 3.0),
-            pow(argument.clone(), SymbolicExpr::number(1.5)),
+            div(SymbolicExpr::integer(2), SymbolicExpr::integer(3)),
+            pow(
+                argument.clone(),
+                div(SymbolicExpr::integer(3), SymbolicExpr::integer(2)),
+            ),
         ),
         _ => {
             return Err(CasError::UnsupportedOperation(format!(
@@ -618,9 +624,7 @@ fn integrate_basic_composition(
 
     // Multiply by the derivative of the inner function (chain rule compensation)
     // But only if d_argument is not 1
-    if let Some(val) = d_argument.as_f64()
-        && (val - 1.0).abs() < 1e-12
-    {
+    if is_one(d_argument) {
         return Ok(base_integral);
     }
 
@@ -697,8 +701,7 @@ fn try_partial_fractions(expr: &SymbolicExpr, variable: &str) -> Result<Symbolic
     {
         // Try to decompose into simpler fractions
         // For now, handle simple cases like 1/(ax+b)
-        if lhs.as_f64() == Some(1.0) {
-            // Check if rhs is (ax + b)
+        if is_one(lhs) {
             return handle_simple_rational(rhs, variable);
         }
     }
@@ -721,14 +724,12 @@ fn handle_simple_rational(
         && coeff.as_number().is_some()
         && matches!(sym.as_ref(), SymbolicExpr::Symbol(name) if name == variable)
     {
-        // Pattern: a*x
-        let a = coeff.as_f64().unwrap_or(1.0);
         return Ok(div(
             SymbolicExpr::call(
                 "ln",
                 vec![SymbolicExpr::call("abs", vec![denominator.clone()])],
             ),
-            SymbolicExpr::number(a),
+            coeff.as_ref().clone(),
         ));
     }
 
@@ -742,17 +743,15 @@ fn handle_simple_rational(
             lhs: coeff,
             rhs: sym,
         } = lhs.as_ref()
-        && coeff.as_f64().is_some()
+        && coeff.as_number().is_some()
         && matches!(sym.as_ref(), SymbolicExpr::Symbol(name) if name == variable)
     {
-        // Pattern: a*x + b
-        let a = coeff.as_f64().unwrap_or(1.0);
         return Ok(div(
             SymbolicExpr::call(
                 "ln",
                 vec![SymbolicExpr::call("abs", vec![denominator.clone()])],
             ),
-            SymbolicExpr::number(a),
+            coeff.as_ref().clone(),
         ));
     }
 
@@ -761,6 +760,10 @@ fn handle_simple_rational(
     ))
 }
 
-fn factorial(n: usize) -> f64 {
-    (1..=n).fold(1.0, |acc, value| acc * value as f64)
+fn factorial(n: usize) -> BigInt {
+    let mut product = BigInt::one();
+    for value in 2..=n {
+        product *= BigInt::from(value);
+    }
+    product
 }

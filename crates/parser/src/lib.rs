@@ -527,3 +527,33 @@ mod tests {
         assert!(matches!(*rhs, Expr::FunctionCall { .. }));
     }
 }
+
+#[cfg(test)]
+mod properties {
+    use graphcalc_ast::Expr;
+    use graphcalc_numerics::NumericLiteral;
+    use num_rational::BigRational;
+    use proptest::prelude::*;
+
+    use super::parse_expression;
+
+    proptest! {
+        #[test]
+        fn integer_literals_round_trip(value in -1_000_000i64..1_000_000) {
+            let source = value.to_string();
+            let expr = parse_expression(&source).unwrap();
+            prop_assert!(matches!(expr, Expr::Number(NumericLiteral::Integer(parsed) ) if parsed == value));
+        }
+
+        #[test]
+        fn tenths_parse_as_exact_rationals(tenths in 0u32..10) {
+            let source = format!("0.{tenths}");
+            let Expr::Number(literal) = parse_expression(&source).unwrap() else {
+                panic!("expected number");
+            };
+            let number = literal.to_number();
+            let expected = BigRational::new(tenths.into(), 10.into());
+            prop_assert_eq!(number.to_exact_rational().unwrap(), expected);
+        }
+    }
+}

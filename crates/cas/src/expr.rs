@@ -1,6 +1,10 @@
 use std::fmt;
 
 use graphcalc_ast::{BinaryOp, Expr, UnaryOp};
+use graphcalc_numerics::Number;
+use num_bigint::BigInt;
+use num_rational::BigRational;
+use num_traits::{One, Signed, Zero};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -65,27 +69,60 @@ pub enum SymbolicExpr {
 }
 
 impl SymbolicExpr {
-    /// Creates a symbolic number from a `BigRational` value.
+    /// Creates a symbolic integer.
     ///
     /// # Examples
     ///
     /// ```
     /// use graphcalc_cas::SymbolicExpr;
     ///
-    /// assert_eq!(SymbolicExpr::number(2.0).to_string(), "2");
+    /// assert_eq!(SymbolicExpr::integer(2).to_string(), "2");
     /// ```
     #[must_use]
-    pub fn number(value: f64) -> Self {
-        let r = num_rational::BigRational::from_float(value).unwrap_or_else(num_traits::Zero::zero);
-        Self::Number(normalize_zero(&r))
+    pub fn integer(value: i64) -> Self {
+        Self::rational(BigRational::from_integer(value.into()))
+    }
+
+    /// Creates a symbolic integer from an arbitrary-precision value.
+    #[must_use]
+    pub fn from_bigint(value: BigInt) -> Self {
+        Self::rational(BigRational::from_integer(value))
     }
 
     /// Creates a symbolic number from an exact `BigRational` value.
-    ///
-    /// Use this in internal code that already has an exact rational.
     #[must_use]
-    pub(crate) fn rational(value: num_rational::BigRational) -> Self {
+    pub fn rational(value: BigRational) -> Self {
         Self::Number(normalize_zero(&value))
+    }
+
+    /// Creates the exact symbolic zero.
+    #[must_use]
+    pub fn zero() -> Self {
+        Self::integer(0)
+    }
+
+    /// Creates the exact symbolic one.
+    #[must_use]
+    pub fn one() -> Self {
+        Self::integer(1)
+    }
+
+    /// Converts an exact calculator number into a symbolic atom.
+    ///
+    /// Approximate reals are rejected. Convert at a numerical boundary with
+    /// [`Number::from_displayed_f64`] or evaluate numerically instead.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when `value` is not an exact integer, rational, or decimal.
+    pub fn from_number(value: &Number) -> Result<Self, CasError> {
+        let exact = value.to_exact_rational().map_err(|_| {
+            CasError::UnsupportedExpression(
+                "approximate reals cannot enter the CAS; convert explicitly or evaluate numerically"
+                    .to_owned(),
+            )
+        })?;
+        Ok(Self::rational(exact))
     }
 
     /// Creates a symbolic variable.
@@ -127,7 +164,7 @@ impl SymbolicExpr {
     /// ```
     /// use graphcalc_cas::SymbolicExpr;
     ///
-    /// let expr = SymbolicExpr::number(1.0).boxed();
+    /// let expr = SymbolicExpr::one().boxed();
     /// assert_eq!(expr.to_string(), "1");
     /// ```
     #[must_use]
@@ -144,7 +181,7 @@ impl SymbolicExpr {
     /// use num_rational::BigRational;
     ///
     /// let r = BigRational::from_integer(4.into());
-    /// assert_eq!(SymbolicExpr::number(4.0).as_number(), Some(&r));
+    /// assert_eq!(SymbolicExpr::integer(4).as_number(), Some(&r));
     /// ```
     pub fn as_number(&self) -> Option<&num_rational::BigRational> {
         match self {
@@ -153,20 +190,24 @@ impl SymbolicExpr {
         }
     }
 
-    /// Returns the numeric value as `f64` if this expression is a number.
-    ///
-    /// This is a lossy conversion provided for compatibility with floating-point
-    /// algorithms (e.g., root solvers, calculus helpers).
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use graphcalc_cas::SymbolicExpr;
-    ///
-    /// assert_eq!(SymbolicExpr::number(4.0).as_f64(), Some(4.0));
-    /// ```
+    /// Returns true when this expression is the exact integer `-1`.
     #[must_use]
-    pub fn as_f64(&self) -> Option<f64> {
+    pub fn is_minus_one(&self) -> bool {
+        self.as_number()
+            .is_some_and(|value| *value == -BigRational::one())
+    }
+
+    /// Returns true when this expression is a strictly positive number.
+    #[must_use]
+    pub fn is_positive_number(&self) -> bool {
+        self.as_number().is_some_and(Signed::is_positive)
+    }
+
+    /// Lossy conversion for numerical solvers and quadrature.
+    ///
+    /// Symbolic simplification must not use this to invent rationals.
+    #[must_use]
+    pub fn to_approximate_f64(&self) -> Option<f64> {
         use num_traits::ToPrimitive;
         self.as_number().and_then(|r| r.to_f64())
     }
@@ -368,6 +409,36 @@ pub(crate) fn format_number(value: &num_rational::BigRational) -> String {
     } else {
         format!("{}/{}", value.numer(), value.denom())
     }
+}
+
+pub(crate) fn perfect_rational_sqrt(
+    value: &num_rational::BigRational,
+) -> Option<num_rational::BigRational> {
+    if value.is_negative() {
+        return None;
+    }
+    let numer = integer_sqrt(value.numer())?;
+    let denom = integer_sqrt(value.denom())?;
+    Some(num_rational::BigRational::new(numer, denom))
+}
+
+pub(crate) fn integer_sqrt(value: &BigInt) -> Option<BigInt> {
+    if value.is_negative() {
+        return None;
+    }
+    if value.is_zero() || value.is_one() {
+        return Some(value.clone());
+    }
+
+    let mut x = value.clone();
+    loop {
+        let y = (&x + value / &x) >> 1;
+        if y >= x {
+            break;
+        }
+        x = y;
+    }
+    if &x * &x == *value { Some(x) } else { None }
 }
 
 fn display_precedence(expr: &SymbolicExpr) -> u8 {

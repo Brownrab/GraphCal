@@ -4,6 +4,7 @@
 //! precision decimals, and finite real approximations. Parser literals preserve
 //! precision via [`NumericLiteral`].
 
+mod contract;
 mod literal;
 mod quadrature;
 mod root_finding;
@@ -51,14 +52,34 @@ pub enum Number {
 }
 
 impl Number {
-    /// Creates a number from an `f64`, preserving exact small integers.
+    /// Creates an approximate real from an IEEE-754 value.
+    ///
+    /// Integer-valued floats stay [`Number::Real`]. Exact integers must be
+    /// constructed with [`Number::from_i64`] or parsed from source text.
     pub fn from_f64(value: f64) -> Result<Self, NumericError> {
+        Self::from_approximate_f64(value)
+    }
+
+    /// Creates an approximate real from an IEEE-754 value.
+    ///
+    /// This is the explicit conversion used by transcendental functions and
+    /// numerical algorithms. It never promotes the result back to an exact
+    /// integer or rational.
+    pub fn from_approximate_f64(value: f64) -> Result<Self, NumericError> {
         ensure_finite(value, "number")?;
-        if value.fract() == 0.0 && value >= i64::MIN as f64 && value <= i64::MAX as f64 {
-            Ok(Self::Integer(value as i64))
-        } else {
-            Ok(Self::Real(normalize_zero(value)))
-        }
+        Ok(Self::Real(normalize_zero(value)))
+    }
+
+    /// Reconstructs a number from the decimal display of an `f64`.
+    ///
+    /// Use this at UI boundaries where a slider or text field produced a float
+    /// but the user-facing decimal should be treated as exact (`0.1` → `1/10`).
+    /// Do not use this for sampled graph coordinates or numerical solvers.
+    pub fn from_displayed_f64(value: f64) -> Result<Self, NumericError> {
+        ensure_finite(value, "number")?;
+        NumericLiteral::parse(&format!("{value}"))
+            .map(|literal| literal.to_number())
+            .map_err(|_| NumericError::DomainError(format!("invalid decimal `{value}`")))
     }
 
     /// Creates a number from an `i64`.
@@ -75,6 +96,9 @@ impl Number {
     }
 
     /// Returns the value as `f64`.
+    ///
+    /// Exact values are converted lossily. Prefer [`Number::to_approximate_f64`]
+    /// at numerical algorithm boundaries so overflow becomes an error.
     #[must_use]
     pub fn to_f64(&self) -> f64 {
         match self {
@@ -84,6 +108,31 @@ impl Number {
             Self::Decimal(value) => value.to_f64().unwrap_or(f64::NAN),
             Self::Real(value) => *value,
         }
+    }
+
+    /// Explicit lossy conversion used by numerical methods.
+    pub fn to_approximate_f64(&self) -> Result<f64, NumericError> {
+        ensure_finite(self.to_f64(), "approximate conversion")
+    }
+
+    /// Explicitly converts this value into an approximate real.
+    pub fn to_real(&self) -> Result<Self, NumericError> {
+        match self {
+            Self::Real(_) => Ok(self.clone()),
+            other => Self::from_approximate_f64(other.to_approximate_f64()?),
+        }
+    }
+
+    /// Returns true when the value is an exact integer or rational.
+    #[must_use]
+    pub fn is_exact(&self) -> bool {
+        matches!(self, Self::Integer(_) | Self::BigInt(_) | Self::Rational(_))
+    }
+
+    /// Returns true when the value is an approximate IEEE-754 real.
+    #[must_use]
+    pub fn is_approximate(&self) -> bool {
+        matches!(self, Self::Real(_))
     }
 
     /// Returns true when the value is finite.
@@ -169,7 +218,7 @@ impl Number {
                 let rhs = rhs.to_exact_rational()?;
                 Ok(Self::Rational((lhs + rhs).reduced()))
             }
-            _ => Self::from_f64(self.to_f64() + rhs.to_f64()),
+            _ => apply_approximate(self, rhs, "addition", |lhs, rhs| lhs + rhs),
         }
     }
 
@@ -190,7 +239,7 @@ impl Number {
                 let rhs = rhs.to_exact_rational()?;
                 Ok(Self::Rational((lhs - rhs).reduced()))
             }
-            _ => Self::from_f64(self.to_f64() - rhs.to_f64()),
+            _ => apply_approximate(self, rhs, "subtraction", |lhs, rhs| lhs - rhs),
         }
     }
 
@@ -212,7 +261,7 @@ impl Number {
                 let rhs = rhs.to_exact_rational()?;
                 Ok(Self::Rational((lhs * rhs).reduced()))
             }
-            _ => Self::from_f64(self.to_f64() * rhs.to_f64()),
+            _ => apply_approximate(self, rhs, "multiplication", |lhs, rhs| lhs * rhs),
         }
     }
 
@@ -251,7 +300,7 @@ impl Number {
                 let rhs = rhs.to_exact_rational()?;
                 Ok(Self::Rational((lhs / rhs).reduced()))
             }
-            _ => Self::from_f64(self.to_f64() / rhs.to_f64()),
+            _ => apply_approximate(self, rhs, "division", |lhs, rhs| lhs / rhs),
         }
     }
 
@@ -270,7 +319,13 @@ impl Number {
                 Ok(Self::BigInt((lhs % BigInt::from(*rhs)).abs()))
             }
             (Self::BigInt(lhs), Self::BigInt(rhs)) => Ok(Self::BigInt((lhs % rhs).abs())),
-            _ => Self::from_f64(self.to_f64().rem_euclid(rhs.to_f64())),
+            _ if is_exact_pair(self, rhs) => {
+                let lhs = self.to_exact_rational()?;
+                let rhs = rhs.to_exact_rational()?;
+                let quotient = (&lhs / &rhs).floor();
+                Ok(Self::Rational((lhs - rhs * quotient).reduced()))
+            }
+            _ => apply_approximate(self, rhs, "remainder", |lhs, rhs| lhs.rem_euclid(rhs)),
         }
     }
 
@@ -280,15 +335,15 @@ impl Number {
             return self.pow_integer(exponent);
         }
 
-        let lhs = self.to_f64();
-        let rhs = rhs.to_f64();
+        let lhs = self.to_approximate_f64()?;
+        let rhs = rhs.to_approximate_f64()?;
         let value = lhs.powf(rhs);
         if value.is_nan() {
             return Err(NumericError::DomainError(format!(
                 "{lhs}^{rhs} is not real"
             )));
         }
-        Self::from_f64(value)
+        Self::from_approximate_f64(value)
     }
 
     /// Negates the value.
@@ -302,8 +357,55 @@ impl Number {
             Self::BigInt(value) => Self::BigInt(-value),
             Self::Rational(value) => Self::Rational(-value),
             Self::Decimal(value) => Self::Decimal(-value),
-            Self::Real(value) => Self::from_f64(-value)?,
+            Self::Real(value) => Self::from_approximate_f64(-value)?,
         })
+    }
+
+    /// Absolute value, preserving exact integers and rationals.
+    pub fn abs_checked(&self) -> Result<Self, NumericError> {
+        Ok(match self {
+            Self::Integer(value) => {
+                if let Some(value) = value.checked_abs() {
+                    Self::Integer(value)
+                } else {
+                    Self::BigInt(BigInt::from(*value).abs())
+                }
+            }
+            Self::BigInt(value) => bigint_to_number(value.abs()),
+            Self::Rational(value) => Self::Rational(value.abs()),
+            Self::Decimal(value) => Self::Decimal(value.abs()),
+            Self::Real(value) => Self::from_approximate_f64(value.abs())?,
+        })
+    }
+
+    /// Floor, returning an exact integer when the result fits.
+    pub fn floor_checked(&self) -> Result<Self, NumericError> {
+        match self {
+            Self::Integer(_) | Self::BigInt(_) => Ok(self.clone()),
+            Self::Rational(value) => Ok(bigint_to_number(value.floor().to_integer())),
+            Self::Decimal(value) => integer_from_f64(value.to_f64().unwrap_or(f64::NAN).floor()),
+            Self::Real(value) => integer_from_f64(value.floor()),
+        }
+    }
+
+    /// Ceiling, returning an exact integer when the result fits.
+    pub fn ceil_checked(&self) -> Result<Self, NumericError> {
+        match self {
+            Self::Integer(_) | Self::BigInt(_) => Ok(self.clone()),
+            Self::Rational(value) => Ok(bigint_to_number(value.ceil().to_integer())),
+            Self::Decimal(value) => integer_from_f64(value.to_f64().unwrap_or(f64::NAN).ceil()),
+            Self::Real(value) => integer_from_f64(value.ceil()),
+        }
+    }
+
+    /// Rounding to nearest integer, returning an exact integer when the result fits.
+    pub fn round_checked(&self) -> Result<Self, NumericError> {
+        match self {
+            Self::Integer(_) | Self::BigInt(_) => Ok(self.clone()),
+            Self::Rational(value) => Ok(bigint_to_number(value.round().to_integer())),
+            Self::Decimal(value) => integer_from_f64(value.to_f64().unwrap_or(f64::NAN).round()),
+            Self::Real(value) => integer_from_f64(value.round()),
+        }
     }
 
     /// Computes factorial for non-negative integers.
@@ -397,7 +499,7 @@ impl Number {
                 }
                 Ok(Self::Decimal(result))
             }
-            Self::Real(base) => Self::from_f64(base.powf(exponent as f64)),
+            Self::Real(base) => Self::from_approximate_f64(base.powf(exponent as f64)),
         }
     }
 }
@@ -467,7 +569,7 @@ pub fn unary_real(
     operation: &'static str,
     function: impl FnOnce(f64) -> f64,
 ) -> Result<Number, NumericError> {
-    Number::from_f64(function(value.to_f64()))
+    Number::from_approximate_f64(function(value.to_approximate_f64()?))
         .map_err(|error| map_non_finite_context(error, operation))
 }
 
@@ -479,7 +581,7 @@ pub fn trig(
     function: impl FnOnce(f64) -> f64,
 ) -> Result<Number, NumericError> {
     unary_real(
-        &Number::Real(mode.to_radians(value.to_f64())),
+        &Number::from_approximate_f64(mode.to_radians(value.to_approximate_f64()?))?,
         operation,
         function,
     )
@@ -492,9 +594,9 @@ pub fn inverse_trig(
     operation: &'static str,
     function: impl FnOnce(f64) -> f64,
 ) -> Result<Number, NumericError> {
-    let scalar = value.to_f64();
+    let scalar = value.to_approximate_f64()?;
     ensure_range(operation, scalar, -1.0, 1.0)?;
-    Number::from_f64(mode.from_radians(function(scalar)))
+    Number::from_approximate_f64(mode.from_radians(function(scalar)))
         .map_err(|error| map_non_finite_context(error, operation))
 }
 
@@ -650,13 +752,11 @@ fn format_fraction(value: &Number) -> String {
             Ok(rational) => format_rational(&rational),
             Err(_) => format_decimal(&Number::Decimal(value.clone())),
         },
-        Number::Real(value) => {
-            if let Some(rational) = rational_from_f64(*value) {
-                format_rational(&rational)
-            } else {
-                format_decimal(&Number::Real(*value))
-            }
-        }
+        Number::Real(value) => match Number::from_displayed_f64(*value) {
+            Ok(Number::Real(_)) => format_decimal(&Number::Real(*value)),
+            Ok(exact) => format_fraction(&exact),
+            Err(_) => format_decimal(&Number::Real(*value)),
+        },
     }
 }
 
@@ -684,32 +784,28 @@ fn format_rational(value: &BigRational) -> String {
     }
 }
 
-fn rational_from_f64(value: f64) -> Option<BigRational> {
-    if !value.is_finite() {
-        return None;
-    }
-    let bits = value.to_bits();
-    let exponent = ((bits >> 52) & 0x7ff) as i32 - 1023;
-    let mantissa = bits & ((1u64 << 52) - 1);
-    if exponent == 1024 {
-        return None;
-    }
+fn apply_approximate(
+    lhs: &Number,
+    rhs: &Number,
+    operation: &'static str,
+    function: impl FnOnce(f64, f64) -> f64,
+) -> Result<Number, NumericError> {
+    let lhs = lhs.to_approximate_f64()?;
+    let rhs = rhs.to_approximate_f64()?;
+    Number::from_approximate_f64(function(lhs, rhs))
+        .map_err(|error| map_non_finite_context(error, operation))
+}
 
-    let mut numerator = BigInt::from(if exponent == -1023 {
-        mantissa
+fn integer_from_f64(value: f64) -> Result<Number, NumericError> {
+    let value = ensure_finite(value, "integer conversion")?;
+    if value >= i64::MIN as f64 && value <= i64::MAX as f64 {
+        Ok(Number::Integer(value as i64))
     } else {
-        mantissa | (1u64 << 52)
-    });
-    let mut denominator = BigInt::one() << 52u32;
-    if exponent >= 0 {
-        numerator <<= exponent as u32;
-    } else {
-        denominator <<= (-exponent) as u32;
+        Ok(Number::BigInt(
+            BigInt::from_str(&format!("{value:.0}"))
+                .map_err(|_| NumericError::DomainError("integer conversion overflow".to_owned()))?,
+        ))
     }
-    if value.is_sign_negative() {
-        numerator = -numerator;
-    }
-    Some(BigRational::new(numerator, denominator).reduced())
 }
 
 fn ensure_finite(value: f64, context: &str) -> Result<f64, NumericError> {
@@ -792,5 +888,11 @@ mod tests {
     #[test]
     fn rejects_real_domain_errors() {
         assert!(Number::Integer(-1).pow_checked(&Number::Real(0.5)).is_err());
+    }
+
+    #[test]
+    fn approximate_results_stay_real() {
+        let value = unary_real(&Number::Integer(0), "sin", f64::sin).unwrap();
+        assert!(matches!(value, Number::Real(_)));
     }
 }

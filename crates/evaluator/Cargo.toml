@@ -12,3 +12,4 @@ thiserror.workspace = true
 
 [dev-dependencies]
 graphcalc-parser.workspace = true
+proptest.workspace = true

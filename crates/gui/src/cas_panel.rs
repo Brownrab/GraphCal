@@ -441,7 +441,7 @@ fn run_cas_operation(
         }
         CasOperation::Limit => {
             let variable = validate_variable(variable)?;
-            format_symbolic_result(limit(&expr, variable, options.limit_point))
+            format_symbolic_result(limit(&expr, variable, &cas_point(options.limit_point)?))
         }
         CasOperation::Series => {
             let variable = validate_variable(variable)?;
@@ -451,7 +451,7 @@ fn run_cas_operation(
             format_symbolic_result(taylor_series(
                 &expr,
                 variable,
-                options.series_about,
+                &cas_point(options.series_about)?,
                 options.series_order,
             ))
         }
@@ -461,6 +461,12 @@ fn run_cas_operation(
 fn parse_symbolic(source: &str) -> Result<SymbolicExpr, String> {
     let parsed = parse_expression(source).map_err(|error| format!("parse error: {error}"))?;
     SymbolicExpr::try_from(&parsed).map_err(format_cas_error)
+}
+
+fn cas_point(value: f64) -> Result<SymbolicExpr, String> {
+    let number = graphcalc_numerics::Number::from_displayed_f64(value)
+        .map_err(|error| format!("invalid CAS point: {error}"))?;
+    SymbolicExpr::from_number(&number).map_err(format_cas_error)
 }
 
 fn format_symbolic_result(result: Result<SymbolicExpr, CasError>) -> Result<String, String> {

@@ -229,9 +229,9 @@ fn handle_cas_command(command: &str) {
                 eprintln!("cas error: expected `cas limit <var> <point> <expr>`");
                 return;
             };
-            match point.parse::<f64>() {
+            match parse_symbolic(point) {
                 Ok(point) => {
-                    parse_symbolic(expr_source).and_then(|expr| limit(&expr, variable, point))
+                    parse_symbolic(expr_source).and_then(|expr| limit(&expr, variable, &point))
                 }
                 Err(error) => {
                     eprintln!("cas error: invalid limit point: {error}");
@@ -257,7 +257,7 @@ fn handle_cas_command(command: &str) {
                 eprintln!("cas error: expected `cas series <var> <about> <order> <expr>`");
                 return;
             };
-            let about = match about.parse::<f64>() {
+            let about = match parse_symbolic(about) {
                 Ok(value) => value,
                 Err(error) => {
                     eprintln!("cas error: invalid series center: {error}");
@@ -272,7 +272,7 @@ fn handle_cas_command(command: &str) {
                 }
             };
             parse_symbolic(expr_source)
-                .and_then(|expr| taylor_series(&expr, variable, about, order))
+                .and_then(|expr| taylor_series(&expr, variable, &about, order))
         }
         _ => {
             eprintln!("cas error: unknown operation `{operation}`");

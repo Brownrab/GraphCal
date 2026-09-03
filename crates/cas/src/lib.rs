@@ -55,7 +55,7 @@ mod tests {
     #[test]
     fn substitutes_symbols() {
         let mut substitutions = HashMap::new();
-        substitutions.insert("x".to_owned(), SymbolicExpr::number(3.0));
+        substitutions.insert("x".to_owned(), SymbolicExpr::integer(3));
 
         assert_eq!(
             substitute(&sym("x^2 + y"), &substitutions).to_string(),
@@ -223,7 +223,7 @@ mod tests {
     #[test]
     fn builds_taylor_series() {
         assert_eq!(
-            taylor_series(&sym("exp(x)"), "x", 0.0, 3)
+            taylor_series(&sym("exp(x)"), "x", &SymbolicExpr::zero(), 3)
                 .unwrap()
                 .to_string(),
             "1 + x + 1/2*x^2 + 1/6*x^3"
@@ -233,7 +233,7 @@ mod tests {
     #[test]
     fn rejects_excessive_taylor_order() {
         let order = MAX_TAYLOR_ORDER + 1;
-        let error = taylor_series(&sym("exp(x)"), "x", 0.0, order).unwrap_err();
+        let error = taylor_series(&sym("exp(x)"), "x", &SymbolicExpr::zero(), order).unwrap_err();
 
         assert_eq!(
             error,
@@ -275,5 +275,40 @@ mod tests {
         // \int_0^3 x^2 dx = 9.0
         let value = integrate_definite(&sym("x^2"), "x", 0.0, 3.0).unwrap();
         assert!((value - 9.0).abs() < 1e-10);
+    }
+
+    #[test]
+    fn does_not_fold_transcendentals_into_floats() {
+        assert_eq!(simplify(&sym("sin(1)")).to_string(), "sin(1)");
+        assert_eq!(simplify(&sym("sin(0)")).to_string(), "0");
+        assert_eq!(simplify(&sym("sqrt(4)")).to_string(), "2");
+    }
+
+    #[test]
+    fn rejects_approximate_numbers_in_cas() {
+        use graphcalc_numerics::Number;
+        let error =
+            SymbolicExpr::from_number(&Number::from_approximate_f64(0.1).unwrap()).unwrap_err();
+        assert!(matches!(error, CasError::UnsupportedExpression(_)));
+    }
+}
+
+#[cfg(test)]
+mod properties {
+    use graphcalc_ast::BinaryOp;
+    use proptest::prelude::*;
+
+    use super::*;
+
+    proptest! {
+        #[test]
+        fn simplifying_zero_addition_is_identity(value in -1000i64..1000) {
+            let expr = SymbolicExpr::Binary {
+                op: BinaryOp::Add,
+                lhs: SymbolicExpr::integer(value).boxed(),
+                rhs: SymbolicExpr::zero().boxed(),
+            };
+            prop_assert_eq!(simplify(&expr).to_string(), value.to_string());
+        }
     }
 }

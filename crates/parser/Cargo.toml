@@ -9,3 +9,7 @@ graphcalc-ast.workspace = true
 graphcalc-lexer.workspace = true
 graphcalc-numerics.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+num-rational.workspace = true

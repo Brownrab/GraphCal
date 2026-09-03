@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 use graphcalc_ast::BinaryOp;
 use graphcalc_numerics::{
     RootFindingOptions, RootResult, RootScanOptions, RootScanResult, find_all_roots, try_bisection,
@@ -10,7 +8,6 @@ use num_traits::ToPrimitive;
 use crate::calculus::differentiate;
 use crate::expr::{CasError, SymbolicExpr, add, div, mul, pow, sub};
 use crate::polynomial::{Polynomial, solve_polynomial_zero};
-use crate::simplify::substitute;
 
 /// Solves an equation of the form expr = 0 for the given variable.
 ///
@@ -127,7 +124,7 @@ pub fn solve_equation_newton_raphson(
 /// let expression = SymbolicExpr::Binary {
 ///     op: BinaryOp::Sub,
 ///     lhs: SymbolicExpr::call("exp", vec![SymbolicExpr::symbol("x")]).boxed(),
-///     rhs: SymbolicExpr::number(2.0).boxed(),
+///     rhs: SymbolicExpr::integer(2).boxed(),
 /// };
 /// let result = solve_equation_bisection(
 ///     &expression,
@@ -235,57 +232,53 @@ fn solve_polynomial_equation(expr: &SymbolicExpr, variable: &str) -> Result<Vec<
     match degree {
         0 => Ok(Vec::new()),
         1 | 2 => solve_polynomial_zero(expr, variable),
-        3 => solve_cubic_equation(&polynomial, variable),
-        4 => solve_quartic_equation(&polynomial, variable),
+        3 => Ok(solve_cubic_f64(poly_coeffs_f64(&polynomial))),
+        4 => solve_quartic_f64(poly_coeffs_f64(&polynomial)),
         _ => Err(CasError::UnsupportedOperation(format!(
             "polynomial solving for degree {degree} not yet supported"
         ))),
     }
 }
 
-/// Solves a cubic polynomial equation ax³ + bx² + cx + d = 0 using Cardano's formula.
-fn solve_cubic_equation(poly: &Polynomial, variable: &str) -> Result<Vec<f64>, CasError> {
+fn poly_coeffs_f64(poly: &Polynomial) -> [f64; 5] {
     let coeffs = poly.coefficients();
-    let a = coeffs.get(&3).and_then(|c| c.to_f64()).unwrap_or(0.0);
-    let b = coeffs.get(&2).and_then(|c| c.to_f64()).unwrap_or(0.0);
-    let c = coeffs.get(&1).and_then(|c| c.to_f64()).unwrap_or(0.0);
-    let d = coeffs.get(&0).and_then(|c| c.to_f64()).unwrap_or(0.0);
+    let coeff = |degree: usize| {
+        coeffs
+            .get(&degree)
+            .and_then(|value| value.to_f64())
+            .unwrap_or(0.0)
+    };
+    [coeff(0), coeff(1), coeff(2), coeff(3), coeff(4)]
+}
 
+fn solve_cubic_f64(coeffs: [f64; 5]) -> Vec<f64> {
+    let a = coeffs[3];
+    let b = coeffs[2];
+    let c = coeffs[1];
+    let d = coeffs[0];
     if a.abs() < 1e-12 {
-        // Not actually cubic, solve as quadratic
-        return Err(CasError::NotPolynomial(variable.to_string()));
+        return Vec::new();
     }
 
-    // Normalize to monic polynomial
     let a_inv = 1.0 / a;
     let b = b * a_inv;
     let c = c * a_inv;
     let d = d * a_inv;
 
-    // Convert to depressed cubic t³ + pt + q = 0
     let p = c - b * b / 3.0;
     let q = 2.0 * b * b * b / 27.0 - b * c / 3.0 + d;
-
-    // Compute the cubic roots
     let cardano_arg = q * q / 4.0 + p * p * p / 27.0;
 
     let mut roots = Vec::new();
 
     if cardano_arg.abs() < 1e-12 {
-        // Multiple roots case
         if p.abs() < 1e-12 && q.abs() < 1e-12 {
-            // Triple root
-            let root = -b / 3.0;
-            roots.push(root);
+            roots.push(-b / 3.0);
         } else {
-            // One simple and one double root
-            let root1 = -3.0 * q / p - b / 3.0;
-            let root2 = 3.0 * q / (2.0 * p) - b / 3.0;
-            roots.push(root1);
-            roots.push(root2);
+            roots.push(-3.0 * q / p - b / 3.0);
+            roots.push(3.0 * q / (2.0 * p) - b / 3.0);
         }
     } else {
-        // Three distinct roots (potentially)
         let sqrt_arg = cardano_arg.sqrt();
         let c_1 = ((-q / 2.0 + sqrt_arg).abs().powf(1.0 / 3.0))
             * if -q / 2.0 + sqrt_arg >= 0.0 {
@@ -304,17 +297,14 @@ fn solve_cubic_equation(poly: &Polynomial, variable: &str) -> Result<Vec<f64>, C
                 }
         };
 
-        // Three roots from Cardano formula
         for k in 0..3 {
             let angle = 2.0 * std::f64::consts::PI * (k as f64) / 3.0;
             let zeta_real = angle.cos();
-
             let t = c_1 * zeta_real + c_2 * zeta_real - b / 3.0;
             roots.push(t);
         }
     }
 
-    // Filter real roots and apply back-substitution
     let offset = b / 3.0;
     let mut real_roots: Vec<f64> = roots
         .into_iter()
@@ -322,55 +312,33 @@ fn solve_cubic_equation(poly: &Polynomial, variable: &str) -> Result<Vec<f64>, C
         .filter(|r| r.is_finite())
         .collect();
 
-    // Deduplicate roots (approximately)
     real_roots.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     real_roots.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
-
-    Ok(real_roots)
+    real_roots
 }
 
-/// Solves a quartic polynomial equation ax⁴ + bx³ + cx² + dx + e = 0 using Ferrari's method.
-fn solve_quartic_equation(poly: &Polynomial, variable: &str) -> Result<Vec<f64>, CasError> {
-    let coeffs = poly.coefficients();
-    let a = coeffs.get(&4).and_then(|c| c.to_f64()).unwrap_or(0.0);
-    let b = coeffs.get(&3).and_then(|c| c.to_f64()).unwrap_or(0.0);
-    let c = coeffs.get(&2).and_then(|c| c.to_f64()).unwrap_or(0.0);
-    let d = coeffs.get(&1).and_then(|c| c.to_f64()).unwrap_or(0.0);
-    let e = coeffs.get(&0).and_then(|c| c.to_f64()).unwrap_or(0.0);
-
+fn solve_quartic_f64(coeffs: [f64; 5]) -> Result<Vec<f64>, CasError> {
+    let a = coeffs[4];
+    let b = coeffs[3];
+    let c = coeffs[2];
+    let d = coeffs[1];
+    let e = coeffs[0];
     if a.abs() < 1e-12 {
-        return Err(CasError::NotPolynomial(variable.to_string()));
+        return Ok(Vec::new());
     }
 
-    // Normalize
     let a_inv = 1.0 / a;
     let b = b * a_inv;
     let c = c * a_inv;
     let d = d * a_inv;
     let e = e * a_inv;
 
-    // Convert to depressed quartic
     let p = c - 3.0 * b * b / 8.0;
     let q = d + b * b * b / 8.0 - b * c / 2.0;
     let r = e - 3.0 * b * b * b * b / 256.0 + b * b * c / 16.0 - b * d / 4.0;
 
-    // Solve the resolvent cubic: y³ + 2py² + (p² + r)y - q² = 0
-    let resolvent_expr = add(
-        add(
-            add(
-                pow(SymbolicExpr::symbol("y"), SymbolicExpr::number(3.0)),
-                mul(
-                    SymbolicExpr::number(2.0 * p),
-                    pow(SymbolicExpr::symbol("y"), SymbolicExpr::number(2.0)),
-                ),
-            ),
-            mul(SymbolicExpr::number(p * p + r), SymbolicExpr::symbol("y")),
-        ),
-        SymbolicExpr::number(-q * q),
-    );
-
-    let resolvent_poly = Polynomial::from_expression(&resolvent_expr, "y")?;
-    let y = match solve_cubic_equation(&resolvent_poly, "y")? {
+    let resolvent = [-(q * q), p * p + r, 2.0 * p, 1.0, 0.0];
+    let y = match solve_cubic_f64(resolvent) {
         roots if !roots.is_empty() => roots[0],
         _ => {
             return Err(CasError::UnsupportedOperation(
@@ -500,10 +468,7 @@ fn solve_radical_equation(expr: &SymbolicExpr, variable: &str) -> Result<Vec<f64
         // Verify solutions (radicals can introduce extraneous solutions)
         let mut verified = Vec::new();
         for sol in solutions {
-            let mut subs = HashMap::new();
-            subs.insert(variable.to_owned(), SymbolicExpr::number(sol));
-            let result = substitute(expr, &subs);
-            if let Some(val) = evaluate_numeric(&result)
+            if let Ok(val) = evaluate_numeric_at(expr, variable, sol)
                 && val.abs() < 1e-9
             {
                 verified.push(sol);
@@ -529,11 +494,7 @@ fn contains_radical(expr: &SymbolicExpr) -> bool {
 }
 
 fn square_both_sides(expr: &SymbolicExpr) -> SymbolicExpr {
-    pow(expr.clone(), SymbolicExpr::number(2.0))
-}
-
-fn evaluate_numeric(expr: &SymbolicExpr) -> Option<f64> {
-    evaluate_numeric_at(expr, "", 0.0).ok()
+    pow(expr.clone(), SymbolicExpr::integer(2))
 }
 
 pub(crate) fn evaluate_numeric_at(

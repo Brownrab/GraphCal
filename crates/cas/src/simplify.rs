@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use graphcalc_ast::{BinaryOp, UnaryOp};
+use num_traits::{Signed, ToPrimitive};
 
 use crate::expr::{
     CasError, SymbolicExpr, add, approx_zero, binary, div, is_one, is_zero, mul, neg, pow, sub,
@@ -58,7 +59,7 @@ pub fn expand(expr: &SymbolicExpr) -> SymbolicExpr {
 /// use graphcalc_cas::{substitute, SymbolicExpr};
 ///
 /// let mut substitutions = HashMap::new();
-/// substitutions.insert("x".to_owned(), SymbolicExpr::number(2.0));
+/// substitutions.insert("x".to_owned(), SymbolicExpr::integer(2));
 /// assert_eq!(substitute(&SymbolicExpr::symbol("x"), &substitutions).to_string(), "2");
 /// ```
 #[must_use]
@@ -115,7 +116,7 @@ fn simplify_add(lhs: SymbolicExpr, rhs: SymbolicExpr) -> SymbolicExpr {
     } else if is_zero(&rhs) {
         lhs
     } else if lhs == rhs {
-        simplify(&mul(SymbolicExpr::number(2.0), lhs))
+        simplify(&mul(SymbolicExpr::integer(2), lhs))
     } else if let Some(value) = cancel_additive_terms(&lhs, &rhs) {
         value
     } else {
@@ -127,7 +128,7 @@ fn simplify_sub(lhs: SymbolicExpr, rhs: SymbolicExpr) -> SymbolicExpr {
     if is_zero(&rhs) {
         lhs
     } else if lhs == rhs {
-        SymbolicExpr::number(0.0)
+        SymbolicExpr::zero()
     } else if is_zero(&lhs) {
         neg(rhs)
     } else {
@@ -137,23 +138,17 @@ fn simplify_sub(lhs: SymbolicExpr, rhs: SymbolicExpr) -> SymbolicExpr {
 
 fn simplify_mul(lhs: SymbolicExpr, rhs: SymbolicExpr) -> SymbolicExpr {
     if is_zero(&lhs) || is_zero(&rhs) {
-        SymbolicExpr::number(0.0)
+        SymbolicExpr::zero()
     } else if is_one(&lhs) {
         rhs
     } else if is_one(&rhs) {
         lhs
-    } else if lhs
-        .as_f64()
-        .is_some_and(|value| (value + 1.0).abs() <= 1e-12)
-    {
+    } else if lhs.is_minus_one() {
         neg(rhs)
-    } else if rhs
-        .as_f64()
-        .is_some_and(|value| (value + 1.0).abs() <= 1e-12)
-    {
+    } else if rhs.is_minus_one() {
         neg(lhs)
     } else if lhs == rhs {
-        pow(lhs, SymbolicExpr::number(2.0))
+        pow(lhs, SymbolicExpr::integer(2))
     } else if let Some(value) = fold_scaled_quotient(&lhs, &rhs) {
         value
     } else if let Some(value) = fold_scaled_quotient(&rhs, &lhs) {
@@ -165,11 +160,11 @@ fn simplify_mul(lhs: SymbolicExpr, rhs: SymbolicExpr) -> SymbolicExpr {
 
 fn simplify_div(lhs: SymbolicExpr, rhs: SymbolicExpr) -> SymbolicExpr {
     if is_zero(&lhs) && !is_zero(&rhs) {
-        SymbolicExpr::number(0.0)
+        SymbolicExpr::zero()
     } else if is_one(&rhs) {
         lhs
     } else if lhs == rhs {
-        SymbolicExpr::number(1.0)
+        SymbolicExpr::one()
     } else {
         div(lhs, rhs)
     }
@@ -177,13 +172,13 @@ fn simplify_div(lhs: SymbolicExpr, rhs: SymbolicExpr) -> SymbolicExpr {
 
 fn simplify_pow(lhs: SymbolicExpr, rhs: SymbolicExpr) -> SymbolicExpr {
     if is_zero(&rhs) {
-        SymbolicExpr::number(1.0)
+        SymbolicExpr::one()
     } else if is_one(&rhs) {
         lhs
     } else if is_one(&lhs) {
-        SymbolicExpr::number(1.0)
-    } else if is_zero(&lhs) && rhs.as_f64().is_some_and(|value| value > 0.0) {
-        SymbolicExpr::number(0.0)
+        SymbolicExpr::one()
+    } else if is_zero(&lhs) && rhs.is_positive_number() {
+        SymbolicExpr::zero()
     } else {
         pow(lhs, rhs)
     }
@@ -237,14 +232,14 @@ fn cancel_additive_terms(lhs: &SymbolicExpr, rhs: &SymbolicExpr) -> Option<Symbo
                 rhs: a,
             },
             rhs,
-        ) if a.as_ref() == rhs => Some(SymbolicExpr::number(0.0)),
+        ) if a.as_ref() == rhs => Some(SymbolicExpr::zero()),
         (
             lhs,
             SymbolicExpr::Unary {
                 op: UnaryOp::Neg,
                 rhs: b,
             },
-        ) if lhs == b.as_ref() => Some(SymbolicExpr::number(0.0)),
+        ) if lhs == b.as_ref() => Some(SymbolicExpr::zero()),
         _ => None,
     }
 }
@@ -271,29 +266,43 @@ fn fold_scaled_quotient(scale: &SymbolicExpr, quotient: &SymbolicExpr) -> Option
 }
 
 fn simplify_factorial(value: SymbolicExpr) -> SymbolicExpr {
-    if let Some(number) = value.as_f64()
-        && (0.0..=170.0).contains(&number)
-        && (number - number.round()).abs() <= 1e-12
+    if let Some(number) = value.as_number()
+        && number.is_integer()
+        && !number.is_negative()
     {
-        let n = number.round() as u64;
-        let result = (1..=n).fold(1.0_f64, |acc, item| acc * item as f64);
-        return SymbolicExpr::number(result);
+        let Some(n) = number.numer().to_u64() else {
+            return SymbolicExpr::Factorial {
+                value: value.boxed(),
+            };
+        };
+        if n <= 500 {
+            return SymbolicExpr::from_bigint(factorial_bigint(n));
+        }
     }
     SymbolicExpr::Factorial {
         value: value.boxed(),
     }
 }
 
+fn factorial_bigint(n: u64) -> num_bigint::BigInt {
+    use num_traits::One;
+    let mut product = num_bigint::BigInt::one();
+    for value in 2..=n {
+        product *= num_bigint::BigInt::from(value);
+    }
+    product
+}
+
 fn simplify_function(name: &str, args: Vec<SymbolicExpr>) -> SymbolicExpr {
     if args.len() == 1
-        && let Some(value) = args[0].as_f64()
-        && let Some(result) = fold_unary_function(name, value)
+        && let Some(value) = args[0].as_number()
+        && let Some(result) = fold_exact_unary(name, value)
     {
-        return SymbolicExpr::number(result);
+        return SymbolicExpr::rational(result);
     }
 
     if name == "ln" && args.first().is_some_and(is_one) {
-        return SymbolicExpr::number(0.0);
+        return SymbolicExpr::zero();
     }
 
     SymbolicExpr::call(name.to_owned(), args)
@@ -304,7 +313,6 @@ fn fold_binary(
     lhs: &num_rational::BigRational,
     rhs: &num_rational::BigRational,
 ) -> Option<num_rational::BigRational> {
-    use num_traits::ToPrimitive;
     use num_traits::Zero;
     match op {
         BinaryOp::Add => Some(lhs + rhs),
@@ -312,61 +320,35 @@ fn fold_binary(
         BinaryOp::Mul => Some(lhs * rhs),
         BinaryOp::Div if !rhs.is_zero() => Some(lhs / rhs),
         BinaryOp::Rem if !rhs.is_zero() => {
-            // Use floating-point rem_euclid fallback
-            let l = lhs.to_f64()?;
-            let r = rhs.to_f64()?;
-            let result = l.rem_euclid(r);
-            if !result.is_finite() {
+            let quotient = (lhs / rhs).floor();
+            Some(lhs - rhs * quotient)
+        }
+        BinaryOp::Pow if rhs.is_integer() => {
+            let exp = rhs.numer().to_i32()?;
+            if exp < 0 && lhs.is_zero() {
                 return None;
             }
-            num_rational::BigRational::from_float(result)
+            Some(lhs.pow(exp))
         }
-        BinaryOp::Pow => {
-            // Only exact for integer exponents
-            if rhs.is_integer() {
-                let exp = rhs.numer().to_i32()?;
-                if exp >= 0 {
-                    Some(lhs.pow(exp))
-                } else {
-                    if lhs.is_zero() {
-                        return None;
-                    }
-                    Some(lhs.pow(exp))
-                }
-            } else {
-                // Irrational result: fall back to float
-                let l = lhs.to_f64()?;
-                let r = rhs.to_f64()?;
-                let result = l.powf(r);
-                if !result.is_finite() {
-                    return None;
-                }
-                num_rational::BigRational::from_float(result)
-            }
-        }
-        BinaryOp::Div | BinaryOp::Rem => None,
+        BinaryOp::Div | BinaryOp::Rem | BinaryOp::Pow => None,
     }
 }
 
-fn fold_unary_function(name: &str, value: f64) -> Option<f64> {
-    let result = match name {
-        "sin" => value.sin(),
-        "cos" => value.cos(),
-        "tan" => value.tan(),
-        "sinh" => value.sinh(),
-        "cosh" => value.cosh(),
-        "tanh" => value.tanh(),
-        "ln" if value > 0.0 => value.ln(),
-        "log" if value > 0.0 => value.log10(),
-        "exp" => value.exp(),
-        "sqrt" if value >= 0.0 => value.sqrt(),
-        "cbrt" => value.cbrt(),
-        "abs" => value.abs(),
-        _ => return None,
-    };
-    result
-        .is_finite()
-        .then_some(if result == -0.0 { 0.0 } else { result })
+fn fold_exact_unary(
+    name: &str,
+    value: &num_rational::BigRational,
+) -> Option<num_rational::BigRational> {
+    use num_traits::{One, Zero};
+    match name {
+        "abs" => Some(value.abs()),
+        "sin" | "tan" | "sinh" | "asin" | "atan" if value.is_zero() => Some(Zero::zero()),
+        "cos" | "cosh" | "exp" if value.is_zero() => Some(One::one()),
+        "ln" | "log" if value.is_one() => Some(Zero::zero()),
+        "sqrt" if value.is_zero() || value.is_one() => Some(value.clone()),
+        "cbrt" if value.is_zero() || value.is_one() => Some(value.clone()),
+        "sqrt" => crate::expr::perfect_rational_sqrt(value),
+        _ => None,
+    }
 }
 
 fn expand_inner(expr: &SymbolicExpr) -> SymbolicExpr {
