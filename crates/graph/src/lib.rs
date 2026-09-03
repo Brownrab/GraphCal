@@ -5,7 +5,10 @@
 
 use graphcalc_ast::Expr;
 use graphcalc_evaluator::{EvalContext, EvalError};
-use graphcalc_numerics::{RootFindingOptions, bisection};
+pub use graphcalc_numerics::{QuadratureOptions, QuadratureResult};
+use graphcalc_numerics::{
+    RootFindingOptions, bisection, try_adaptive_simpson, try_simpson, try_trapezoid,
+};
 
 const DEFAULT_SAMPLES: usize = 1200;
 const ROOT_SCAN_SAMPLES: usize = 768;
@@ -294,21 +297,123 @@ pub fn integrate_trapezoid(
     end: f64,
     slices: usize,
 ) -> Result<f64, EvalError> {
-    let slices = slices.max(1);
-    let width = (end - start) / slices as f64;
-    let mut sum = 0.0;
-
-    for index in 0..=slices {
-        let x = start + index as f64 * width;
-        let weight = if index == 0 || index == slices {
-            0.5
-        } else {
-            1.0
-        };
-        sum += weight * evaluate_at_result(expr, context, variable, x)?;
+    let mut eval_error = None;
+    let result = try_trapezoid(
+        |x| match evaluate_at_result(expr, context, variable, x) {
+            Ok(v) => Ok(v),
+            Err(err) => {
+                eval_error = Some(err);
+                Err("eval error")
+            }
+        },
+        start,
+        end,
+        slices,
+    );
+    if let Some(err) = eval_error {
+        return Err(err);
     }
+    result.map_err(|err| EvalError::UnknownVariable(err.to_string()))
+}
 
-    Ok(sum * width)
+/// Approximates a definite integral using composite Simpson's 1/3 rule.
+///
+/// # Errors
+///
+/// Returns an evaluator error if a sampled point cannot be evaluated.
+///
+/// # Examples
+///
+/// ```
+/// use graphcalc_ast::Expr;
+/// use graphcalc_evaluator::EvalContext;
+/// use graphcalc_graph::integrate_simpson;
+///
+/// let value = integrate_simpson(
+///     &Expr::Variable("x".to_owned()),
+///     &EvalContext::new(),
+///     "x",
+///     0.0,
+///     1.0,
+///     10,
+/// ).unwrap();
+/// assert!((value - 0.5).abs() < 1e-12);
+/// ```
+pub fn integrate_simpson(
+    expr: &Expr,
+    context: &EvalContext,
+    variable: &str,
+    start: f64,
+    end: f64,
+    slices: usize,
+) -> Result<f64, EvalError> {
+    let mut eval_error = None;
+    let result = try_simpson(
+        |x| match evaluate_at_result(expr, context, variable, x) {
+            Ok(v) => Ok(v),
+            Err(err) => {
+                eval_error = Some(err);
+                Err("eval error")
+            }
+        },
+        start,
+        end,
+        slices,
+    );
+    if let Some(err) = eval_error {
+        return Err(err);
+    }
+    result.map_err(|err| EvalError::UnknownVariable(err.to_string()))
+}
+
+/// Approximates a definite integral using adaptive Simpson's quadrature.
+///
+/// # Errors
+///
+/// Returns an evaluator error if evaluation fails or quadrature exceeds budget.
+///
+/// # Examples
+///
+/// ```
+/// use graphcalc_ast::Expr;
+/// use graphcalc_evaluator::EvalContext;
+/// use graphcalc_graph::{integrate_adaptive, QuadratureOptions};
+///
+/// let result = integrate_adaptive(
+///     &Expr::Variable("x".to_owned()),
+///     &EvalContext::new(),
+///     "x",
+///     0.0,
+///     1.0,
+///     QuadratureOptions::default(),
+/// ).unwrap();
+/// assert!((result.value - 0.5).abs() < 1e-8);
+/// ```
+pub fn integrate_adaptive(
+    expr: &Expr,
+    context: &EvalContext,
+    variable: &str,
+    start: f64,
+    end: f64,
+    options: QuadratureOptions,
+) -> Result<QuadratureResult, EvalError> {
+    let mut eval_error = None;
+    let result = try_adaptive_simpson(
+        |x| match evaluate_at_result(expr, context, variable, x) {
+            Ok(v) => Ok(v),
+            Err(err) => {
+                eval_error = Some(err);
+                Err("eval error")
+            }
+        },
+        start,
+        end,
+        options,
+    );
+    if let Some(err) = eval_error {
+        return Err(err);
+    }
+    result.map_err(|err| EvalError::UnknownVariable(err.to_string()))
 }
 
 /// Finds approximate roots in the viewport using sign-change scanning and bisection.

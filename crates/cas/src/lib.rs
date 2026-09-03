@@ -11,11 +11,13 @@ mod simplify;
 mod solver;
 
 pub use calculus::{
-    MAX_TAYLOR_ORDER, differentiate, integrate_advanced, integrate_basic, limit, taylor_series,
+    MAX_TAYLOR_ORDER, differentiate, integrate_advanced, integrate_basic, integrate_definite,
+    integrate_numerical, limit, taylor_series,
 };
 pub use expr::{CasError, SymbolicExpr};
 pub use graphcalc_numerics::{
-    RootFindingError, RootFindingOptions, RootResult, RootScanOptions, RootScanResult,
+    QuadratureError, QuadratureOptions, QuadratureResult, RootFindingError, RootFindingOptions,
+    RootResult, RootScanOptions, RootScanResult,
 };
 pub use polynomial::{Polynomial, collect_polynomial, factor_polynomial, solve_polynomial_zero};
 pub use simplify::{expand, simplify, substitute};
@@ -251,5 +253,27 @@ mod tests {
         let poly = Polynomial::from_expression(&sym("1/3*x^2 - 1/9"), "x").unwrap();
         assert_eq!(poly.coefficients().get(&2).unwrap().to_string(), "1/3");
         assert_eq!(poly.coefficients().get(&0).unwrap().to_string(), "-1/9");
+    }
+
+    #[test]
+    fn numerically_integrates_gaussian_expression() {
+        let result = integrate_numerical(
+            &sym("exp(-x^2)"),
+            "x",
+            0.0,
+            1.0,
+            QuadratureOptions::default(),
+        )
+        .unwrap();
+
+        assert!((result.value - 0.746_824_132_8).abs() < 1e-8);
+        assert!(result.evaluations > 3);
+    }
+
+    #[test]
+    fn definite_integral_uses_symbolic_antiderivative() {
+        // \int_0^3 x^2 dx = 9.0
+        let value = integrate_definite(&sym("x^2"), "x", 0.0, 3.0).unwrap();
+        assert!((value - 9.0).abs() < 1e-10);
     }
 }

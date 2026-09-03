@@ -5,6 +5,7 @@
 //! precision via [`NumericLiteral`].
 
 mod literal;
+mod quadrature;
 mod root_finding;
 
 use std::fmt;
@@ -19,6 +20,11 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 pub use literal::{LiteralParseError, NumericLiteral};
+pub use quadrature::{
+    GaussLegendreOrder, QuadratureError, QuadratureOptions, QuadratureResult, adaptive_simpson,
+    gauss_legendre, simpson, trapezoid, try_adaptive_simpson, try_gauss_legendre, try_simpson,
+    try_trapezoid,
+};
 pub use root_finding::{
     RootFindingError, RootFindingOptions, RootResult, RootScanOptions, RootScanResult, bisection,
     brent, find_all_roots, newton_raphson, secant, try_bisection, try_brent, try_find_all_roots,

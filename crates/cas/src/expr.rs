@@ -22,6 +22,9 @@ pub enum CasError {
     /// A numerical root-finding operation failed.
     #[error("numerical root finding failed: {0}")]
     Numerical(#[from] graphcalc_numerics::RootFindingError),
+    /// A numerical quadrature operation failed.
+    #[error("numerical quadrature failed: {0}")]
+    Quadrature(#[from] graphcalc_numerics::QuadratureError),
 }
 
 /// A symbolic expression tree.

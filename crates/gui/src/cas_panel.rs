@@ -1,9 +1,10 @@
 use eframe::egui::{self, Color32, ComboBox, RichText};
 use graphcalc_cas::{
-    CasError, MAX_TAYLOR_ORDER, RootFindingOptions, RootResult, RootScanOptions, RootScanResult,
-    SymbolicExpr, collect_polynomial, differentiate, expand, factor_polynomial, integrate_basic,
-    limit, simplify, solve_equation_all_roots, solve_equation_bisection, solve_equation_brent,
-    solve_equation_newton_raphson, solve_equation_secant, solve_polynomial_zero, taylor_series,
+    CasError, MAX_TAYLOR_ORDER, QuadratureOptions, RootFindingOptions, RootResult, RootScanOptions,
+    RootScanResult, SymbolicExpr, collect_polynomial, differentiate, expand, factor_polynomial,
+    integrate_basic, integrate_numerical, limit, simplify, solve_equation_all_roots,
+    solve_equation_bisection, solve_equation_brent, solve_equation_newton_raphson,
+    solve_equation_secant, solve_polynomial_zero, taylor_series,
 };
 use graphcalc_evaluator::format_number;
 use graphcalc_parser::parse_expression;
@@ -20,6 +21,8 @@ pub struct CasPanelState {
     numeric_second_guess: f64,
     numeric_left: f64,
     numeric_right: f64,
+    numeric_int_start: f64,
+    numeric_int_end: f64,
     root_scan_samples: usize,
     status: String,
     status_is_error: bool,
@@ -39,6 +42,8 @@ impl Default for CasPanelState {
             numeric_second_guess: 2.0,
             numeric_left: 0.0,
             numeric_right: 1.0,
+            numeric_int_start: 0.0,
+            numeric_int_end: 1.0,
             root_scan_samples: 1_024,
             status: "ready".to_owned(),
             status_is_error: false,
@@ -137,6 +142,16 @@ impl CasPanelState {
                         ui.add(egui::DragValue::new(&mut self.root_scan_samples).speed(1.0));
                         ui.end_row();
                     }
+
+                    if self.operation == CasOperation::NumericalIntegrate {
+                        ui.label("start (a)");
+                        ui.add(egui::DragValue::new(&mut self.numeric_int_start).speed(0.1));
+                        ui.end_row();
+
+                        ui.label("end (b)");
+                        ui.add(egui::DragValue::new(&mut self.numeric_int_end).speed(0.1));
+                        ui.end_row();
+                    }
                 });
         }
 
@@ -180,6 +195,8 @@ impl CasPanelState {
                 numeric_second_guess: self.numeric_second_guess,
                 numeric_left: self.numeric_left,
                 numeric_right: self.numeric_right,
+                numeric_int_start: self.numeric_int_start,
+                numeric_int_end: self.numeric_int_end,
                 root_scan_samples: self.root_scan_samples,
             },
         ) {
@@ -206,6 +223,7 @@ enum CasOperation {
     Expand,
     Differentiate,
     Integrate,
+    NumericalIntegrate,
     Collect,
     Factor,
     Solve,
@@ -219,12 +237,13 @@ enum CasOperation {
 }
 
 impl CasOperation {
-    fn all() -> [Self; 14] {
+    fn all() -> [Self; 15] {
         [
             Self::Simplify,
             Self::Expand,
             Self::Differentiate,
             Self::Integrate,
+            Self::NumericalIntegrate,
             Self::Collect,
             Self::Factor,
             Self::Solve,
@@ -244,6 +263,7 @@ impl CasOperation {
             Self::Expand => "Expand",
             Self::Differentiate => "Differentiate",
             Self::Integrate => "Integrate",
+            Self::NumericalIntegrate => "Integrate (Numerical)",
             Self::Collect => "Collect",
             Self::Factor => "Factor",
             Self::Solve => "Solve",
@@ -278,6 +298,8 @@ struct CasOperationOptions {
     numeric_second_guess: f64,
     numeric_left: f64,
     numeric_right: f64,
+    numeric_int_start: f64,
+    numeric_int_end: f64,
     root_scan_samples: usize,
 }
 
@@ -291,6 +313,8 @@ impl Default for CasOperationOptions {
             numeric_second_guess: 2.0,
             numeric_left: 0.0,
             numeric_right: 1.0,
+            numeric_int_start: 0.0,
+            numeric_int_end: 1.0,
             root_scan_samples: 1_024,
         }
     }
@@ -318,6 +342,26 @@ fn run_cas_operation(
         CasOperation::Integrate => {
             let variable = validate_variable(variable)?;
             format_symbolic_result(integrate_basic(&expr, variable))
+        }
+        CasOperation::NumericalIntegrate => {
+            let variable = validate_variable(variable)?;
+            integrate_numerical(
+                &expr,
+                variable,
+                options.numeric_int_start,
+                options.numeric_int_end,
+                QuadratureOptions::default(),
+            )
+            .map(|quad| {
+                format!(
+                    "integral = {}\nestimated error = {:e}\nevaluations = {}\nsubdivisions = {}",
+                    format_number(quad.value),
+                    quad.estimated_error,
+                    quad.evaluations,
+                    quad.subdivisions,
+                )
+            })
+            .map_err(format_cas_error)
         }
         CasOperation::Collect => {
             let variable = validate_variable(variable)?;

@@ -2,10 +2,11 @@ use std::io::{self, Write};
 use std::process::ExitCode;
 
 use graphcalc_cas::{
-    RootFindingOptions, RootResult, RootScanOptions, RootScanResult, SymbolicExpr,
-    collect_polynomial, differentiate, expand, factor_polynomial, integrate_basic, limit, simplify,
-    solve_equation_all_roots, solve_equation_bisection, solve_equation_brent,
-    solve_equation_newton_raphson, solve_equation_secant, solve_polynomial_zero, taylor_series,
+    QuadratureOptions, RootFindingOptions, RootResult, RootScanOptions, RootScanResult,
+    SymbolicExpr, collect_polynomial, differentiate, expand, factor_polynomial, integrate_advanced,
+    integrate_basic, integrate_numerical, limit, simplify, solve_equation_all_roots,
+    solve_equation_bisection, solve_equation_brent, solve_equation_newton_raphson,
+    solve_equation_secant, solve_polynomial_zero, taylor_series,
 };
 use graphcalc_evaluator::{
     AngleMode, DisplayMode, EvalContext, format_eval_output, format_number,
@@ -98,6 +99,8 @@ fn print_help() {
     println!("  cas expand <expr>");
     println!("  cas diff <var> <expr>");
     println!("  cas integrate <var> <expr>");
+    println!("  cas integrate-advanced <var> <expr>");
+    println!("  cas integrate-num <var> <start> <end> <expr>");
     println!("  cas collect <var> <expr>");
     println!("  cas factor <var> <expr>");
     println!("  cas solve <var> <expr>");
@@ -119,6 +122,8 @@ fn print_help() {
     println!("  f(x) = x^2 + a");
     println!("  f(3)");
     println!("  cas diff x x^3 + sin(x)");
+    println!("  cas integrate-advanced x sin(2*x)");
+    println!("  cas integrate-num x 0 1 exp(-x^2)");
     println!("  cas solve-newton x 1 cos(x) - x");
     println!("  cas solve-secant x 0 1 cos(x) - x");
     println!("  cas solve-bisection x 0 1 exp(x) - 2");
@@ -172,6 +177,10 @@ fn handle_cas_command(command: &str) {
         handle_all_roots_command(rest);
         return;
     }
+    if operation == "integrate-num" || operation == "nint" {
+        handle_integrate_num_command(rest);
+        return;
+    }
 
     let result = match operation {
         "simplify" => parse_symbolic(rest).map(|expr| simplify(&expr)),
@@ -179,6 +188,9 @@ fn handle_cas_command(command: &str) {
         "diff" => with_variable_and_expr(rest, |variable, expr| differentiate(&expr, variable)),
         "integrate" => {
             with_variable_and_expr(rest, |variable, expr| integrate_basic(&expr, variable))
+        }
+        "integrate-advanced" => {
+            with_variable_and_expr(rest, |variable, expr| integrate_advanced(&expr, variable))
         }
         "collect" => {
             with_variable_and_expr(rest, |variable, expr| collect_polynomial(&expr, variable))
@@ -469,6 +481,49 @@ fn handle_all_roots_command(input: &str) {
         )
     });
     print_root_scan_result(result);
+}
+
+fn handle_integrate_num_command(input: &str) {
+    let Some((variable, rest)) = take_token(input) else {
+        eprintln!("cas error: expected `cas integrate-num <var> <start> <end> <expr>`");
+        return;
+    };
+    let Some((start, rest)) = take_token(rest) else {
+        eprintln!("cas error: expected `cas integrate-num <var> <start> <end> <expr>`");
+        return;
+    };
+    let Some((end, expr_source)) = take_token(rest) else {
+        eprintln!("cas error: expected `cas integrate-num <var> <start> <end> <expr>`");
+        return;
+    };
+    let start = match start.parse::<f64>() {
+        Ok(value) => value,
+        Err(error) => {
+            eprintln!("cas error: invalid integration start: {error}");
+            return;
+        }
+    };
+    let end = match end.parse::<f64>() {
+        Ok(value) => value,
+        Err(error) => {
+            eprintln!("cas error: invalid integration end: {error}");
+            return;
+        }
+    };
+
+    let result = parse_symbolic(expr_source).and_then(|expr| {
+        integrate_numerical(&expr, variable, start, end, QuadratureOptions::default())
+    });
+
+    match result {
+        Ok(quad) => {
+            println!("integral = {}", format_number(quad.value));
+            println!("estimated error = {:e}", quad.estimated_error);
+            println!("evaluations = {}", quad.evaluations);
+            println!("subdivisions = {}", quad.subdivisions);
+        }
+        Err(error) => eprintln!("cas error: {error}"),
+    }
 }
 
 fn print_root_result(result: Result<RootResult, graphcalc_cas::CasError>) {

@@ -536,7 +536,11 @@ fn evaluate_numeric(expr: &SymbolicExpr) -> Option<f64> {
     evaluate_numeric_at(expr, "", 0.0).ok()
 }
 
-fn evaluate_numeric_at(expr: &SymbolicExpr, variable: &str, value: f64) -> Result<f64, CasError> {
+pub(crate) fn evaluate_numeric_at(
+    expr: &SymbolicExpr,
+    variable: &str,
+    value: f64,
+) -> Result<f64, CasError> {
     let result = match expr {
         SymbolicExpr::Number(number) => number.to_f64().ok_or_else(|| {
             CasError::UnsupportedOperation("numeric value is outside f64 range".to_owned())

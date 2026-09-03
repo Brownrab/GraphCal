@@ -694,6 +694,8 @@ Brent
 
 Bounded all-roots scanning
 
+Numerical integration (composite trapezoid, Simpson 1/3, Gauss-Legendre orders 3/5/7/10/16, adaptive Simpson with Richardson extrapolation)
+
 Next
 
 Interpolation
@@ -704,13 +706,9 @@ Polynomial fitting
 
 Numerical differentiation
 
-Numerical integration
-
 Root finding
 
 Optimization
-
-Future
 
 ODE solver
 

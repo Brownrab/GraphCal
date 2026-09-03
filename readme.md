@@ -97,7 +97,7 @@ Main controls:
 - Enter an expression in the left input box.
 - Press `Eval` to evaluate numerically.
 - Press `Plot` to add the expression as a graph of `x`.
-- Open the `CAS` panel for simplify, expand, differentiate, integrate, collect, factor, exact solve, Newton-Raphson, secant, bisection, Brent, bounded all-roots search, limit, and series operations.
+- Open the `CAS` panel for simplify, expand, differentiate, integrate, integrate numerically, collect, factor, exact solve, Newton-Raphson, secant, bisection, Brent, bounded all-roots search, limit, and series operations.
 - Open the `Geometry` panel for measurements, intersections, and tangents. Successful operations are drawn on the coordinate plot.
 - Use mouse drag and scroll on the graph to pan and zoom.
 - Edit viewport bounds manually in the left panel.
@@ -167,6 +167,7 @@ Supported commands:
 | `cas diff <var> <expr>` | `cas diff x x^3 + sin(x)` |
 | `cas integrate <var> <expr>` | `cas integrate x 3*x^2 + cos(x)` |
 | `cas integrate-advanced <var> <expr>` | `cas integrate-advanced x sin(2*x)` |
+| `cas integrate-num <var> <start> <end> <expr>` | `cas integrate-num x 0 1 exp(-x^2)` |
 | `cas collect <var> <expr>` | `cas collect x x + x^2 + 2*x` |
 | `cas factor <var> <expr>` | `cas factor x x^2 - 5*x + 6` |
 | `cas solve <var> <expr>` | `cas solve x x^2 - 5*x + 6` |
@@ -222,6 +223,12 @@ root[1] = 0
 root[2] = 3.14159265359
 samples = 801
 skipped samples = 0
+
+cas integrate-num x 0 1 exp(-x^2)
+integral = 0.7468241328
+estimated error = 5.2e-13
+evaluations = 147
+subdivisions = 3
 ```
 
 CAS Integration Techniques (NEW):

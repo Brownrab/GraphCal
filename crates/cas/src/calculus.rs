@@ -1,10 +1,12 @@
 use std::collections::HashMap;
 
 use graphcalc_ast::{BinaryOp, UnaryOp};
+use graphcalc_numerics::{QuadratureOptions, QuadratureResult, try_adaptive_simpson};
+use num_traits::One;
 
 use crate::expr::{CasError, SymbolicExpr, add, approx_zero, div, is_integer, mul, neg, pow, sub};
 use crate::simplify::{require_nonzero, simplify, substitute};
-use num_traits::One;
+use crate::solver::evaluate_numeric_at;
 
 /// Maximum Taylor polynomial order accepted by the current symbolic engine.
 ///
@@ -64,6 +66,81 @@ pub fn integrate_basic(expr: &SymbolicExpr, variable: &str) -> Result<SymbolicEx
 /// ```
 pub fn integrate_advanced(expr: &SymbolicExpr, variable: &str) -> Result<SymbolicExpr, CasError> {
     integrate_advanced_inner(expr, variable)
+}
+
+/// Approximates a definite integral of `expr` with respect to `variable` using adaptive quadrature.
+///
+/// # Errors
+///
+/// Returns a [`CasError`] when the integrand cannot be evaluated numerically or
+/// quadrature fails to converge within the allowed budget.
+///
+/// # Examples
+///
+/// ```
+/// use graphcalc_cas::{integrate_numerical, QuadratureOptions, SymbolicExpr};
+///
+/// let expr = SymbolicExpr::call("cos", vec![SymbolicExpr::symbol("x")]);
+/// let result = integrate_numerical(
+///     &expr,
+///     "x",
+///     0.0,
+///     std::f64::consts::PI / 2.0,
+///     QuadratureOptions::default(),
+/// )
+/// .unwrap();
+/// assert!((result.value - 1.0).abs() < 1e-8);
+/// ```
+pub fn integrate_numerical(
+    expr: &SymbolicExpr,
+    variable: &str,
+    a: f64,
+    b: f64,
+    options: QuadratureOptions,
+) -> Result<QuadratureResult, CasError> {
+    let function = |x| evaluate_numeric_at(expr, variable, x);
+    Ok(try_adaptive_simpson(function, a, b, options)?)
+}
+
+/// Computes a definite integral, attempting exact symbolic evaluation first and falling
+/// back to adaptive numerical quadrature.
+///
+/// # Errors
+///
+/// Returns a [`CasError`] when both symbolic and numerical methods fail.
+///
+/// # Examples
+///
+/// ```
+/// use graphcalc_cas::{integrate_definite, SymbolicExpr};
+///
+/// // Exact polynomial integral \int_0^2 x^2 dx = 8/3 ≈ 2.6666666666666665
+/// let expr = SymbolicExpr::Binary {
+///     op: graphcalc_ast::BinaryOp::Pow,
+///     lhs: SymbolicExpr::symbol("x").boxed(),
+///     rhs: SymbolicExpr::number(2.0).boxed(),
+/// };
+/// let value = integrate_definite(&expr, "x", 0.0, 2.0).unwrap();
+/// assert!((value - 8.0 / 3.0).abs() < 1e-8);
+/// ```
+pub fn integrate_definite(
+    expr: &SymbolicExpr,
+    variable: &str,
+    a: f64,
+    b: f64,
+) -> Result<f64, CasError> {
+    if let Ok(antiderivative) =
+        integrate_advanced(expr, variable).or_else(|_| integrate_basic(expr, variable))
+        && let (Ok(fb), Ok(fa)) = (
+            evaluate_numeric_at(&antiderivative, variable, b),
+            evaluate_numeric_at(&antiderivative, variable, a),
+        )
+    {
+        return Ok(fb - fa);
+    }
+
+    let result = integrate_numerical(expr, variable, a, b, QuadratureOptions::default())?;
+    Ok(result.value)
 }
 
 /// Computes a basic direct-substitution limit.
