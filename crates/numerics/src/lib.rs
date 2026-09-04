@@ -210,7 +210,7 @@ impl Number {
             (Self::BigInt(lhs), Self::BigInt(rhs)) => Ok(Self::BigInt(lhs + rhs)),
             (Self::Rational(lhs), Self::Rational(rhs)) => Ok(Self::Rational((lhs + rhs).reduced())),
             (Self::Decimal(lhs), Self::Decimal(rhs)) => Ok(Self::Decimal(lhs + rhs)),
-            _ if both_decimal_compatible(self, rhs) => {
+            _ if is_mixed_decimal(self, rhs) => {
                 Ok(Self::Decimal(self.to_decimal()? + rhs.to_decimal()?))
             }
             _ if is_exact_pair(self, rhs) => {
@@ -231,7 +231,7 @@ impl Number {
             (Self::BigInt(lhs), Self::BigInt(rhs)) => Ok(Self::BigInt(lhs - rhs)),
             (Self::Rational(lhs), Self::Rational(rhs)) => Ok(Self::Rational((lhs - rhs).reduced())),
             (Self::Decimal(lhs), Self::Decimal(rhs)) => Ok(Self::Decimal(lhs - rhs)),
-            _ if both_decimal_compatible(self, rhs) => {
+            _ if is_mixed_decimal(self, rhs) => {
                 Ok(Self::Decimal(self.to_decimal()? - rhs.to_decimal()?))
             }
             _ if is_exact_pair(self, rhs) => {
@@ -253,7 +253,7 @@ impl Number {
             (Self::BigInt(lhs), Self::BigInt(rhs)) => Ok(Self::BigInt(lhs * rhs)),
             (Self::Rational(lhs), Self::Rational(rhs)) => Ok(Self::Rational((lhs * rhs).reduced())),
             (Self::Decimal(lhs), Self::Decimal(rhs)) => Ok(Self::Decimal(lhs * rhs)),
-            _ if both_decimal_compatible(self, rhs) => {
+            _ if is_mixed_decimal(self, rhs) => {
                 Ok(Self::Decimal(self.to_decimal()? * rhs.to_decimal()?))
             }
             _ if is_exact_pair(self, rhs) => {
@@ -286,9 +286,7 @@ impl Number {
             (Self::Decimal(lhs), Self::Decimal(rhs)) => Ok(Self::Decimal(
                 lhs.with_scale_round(DECIMAL_DIV_SCALE, RoundingMode::HalfUp) / rhs,
             )),
-            _ if both_decimal_compatible(self, rhs)
-                && (matches!(self, Self::Decimal(_)) || matches!(rhs, Self::Decimal(_))) =>
-            {
+            _ if is_mixed_decimal(self, rhs) => {
                 let lhs = self.to_decimal()?;
                 let rhs = rhs.to_decimal()?;
                 Ok(Self::Decimal(
@@ -663,6 +661,14 @@ fn is_exact_pair(lhs: &Number, rhs: &Number) -> bool {
 
 fn both_decimal_compatible(lhs: &Number, rhs: &Number) -> bool {
     !matches!(lhs, Number::Real(_)) && !matches!(rhs, Number::Real(_))
+}
+
+fn has_decimal(lhs: &Number, rhs: &Number) -> bool {
+    matches!(lhs, Number::Decimal(_)) || matches!(rhs, Number::Decimal(_))
+}
+
+fn is_mixed_decimal(lhs: &Number, rhs: &Number) -> bool {
+    both_decimal_compatible(lhs, rhs) && has_decimal(lhs, rhs)
 }
 
 fn integer_add(lhs: i64, rhs: i64) -> Result<Number, NumericError> {

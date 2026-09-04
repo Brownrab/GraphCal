@@ -277,7 +277,10 @@ fn differentiate_power(
     if let Some(value) = exponent.as_number() {
         let decremented = SymbolicExpr::rational(value - BigRational::one());
         return mul(
-            mul(SymbolicExpr::rational(value.clone()), pow(base.clone(), decremented)),
+            mul(
+                SymbolicExpr::rational(value.clone()),
+                pow(base.clone(), decremented),
+            ),
             d_base,
         );
     }

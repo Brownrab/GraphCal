@@ -542,7 +542,18 @@ mod properties {
         fn integer_literals_round_trip(value in -1_000_000i64..1_000_000) {
             let source = value.to_string();
             let expr = parse_expression(&source).unwrap();
-            prop_assert!(matches!(expr, Expr::Number(NumericLiteral::Integer(parsed) ) if parsed == value));
+            if value >= 0 {
+                prop_assert!(matches!(expr, Expr::Number(NumericLiteral::Integer(parsed)) if parsed == value));
+            } else {
+                let Expr::Unary {
+                    op: graphcalc_ast::UnaryOp::Neg,
+                    rhs,
+                } = expr
+                else {
+                    panic!("expected unary negation");
+                };
+                prop_assert!(matches!(*rhs, Expr::Number(NumericLiteral::Integer(parsed)) if parsed == -value));
+            }
         }
 
         #[test]

@@ -494,8 +494,12 @@ impl EvalContext {
                 Ok(inverse_trig(&x, context.angle_mode, "acos", f64::acos)?)
             })?,
             "atan" => self.unary(args, depth, name, |context, x| {
-                Number::from_approximate_f64(context.angle_mode.from_radians(x.to_approximate_f64()?.atan()))
-                    .map_err(Into::into)
+                Number::from_approximate_f64(
+                    context
+                        .angle_mode
+                        .from_radians(x.to_approximate_f64()?.atan()),
+                )
+                .map_err(Into::into)
             })?,
             "sinh" => self.unary(args, depth, name, |_context, x| {
                 unary_real(&x, "sinh", f64::sinh).map_err(Into::into)

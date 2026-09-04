@@ -303,10 +303,7 @@ pub fn factor_polynomial(expr: &SymbolicExpr, variable: &str) -> Result<Symbolic
     for root in roots {
         result = mul(
             result,
-            sub(
-                SymbolicExpr::symbol(variable),
-                SymbolicExpr::rational(root),
-            ),
+            sub(SymbolicExpr::symbol(variable), SymbolicExpr::rational(root)),
         );
     }
 
@@ -413,7 +410,7 @@ fn exact_quadratic_roots(polynomial: &Polynomial) -> Option<Vec<BigRational>> {
         return None;
     }
     let mut roots = vec![(-&b - &sqrt_disc) / &two_a, (-b + sqrt_disc) / two_a];
-    roots.sort_by(|lhs, rhs| lhs.cmp(rhs));
+    roots.sort();
     roots.dedup();
     Some(roots)
 }

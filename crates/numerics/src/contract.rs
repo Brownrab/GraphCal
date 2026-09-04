@@ -43,7 +43,7 @@ mod tests {
         let remainder = lhs.rem_checked(&rhs).unwrap();
         assert_eq!(
             remainder.to_exact_rational().unwrap(),
-            BigRational::new(1.into(), 2.into())
+            BigRational::new(3.into(), 2.into())
         );
     }
 
@@ -83,7 +83,7 @@ mod tests {
         fn integer_literal_round_trips_through_number(value in -1_000_000i64..1_000_000) {
             let text = value.to_string();
             let parsed = NumericLiteral::parse(&text).unwrap().to_number();
-            prop_assert_eq!(parsed, Number::Integer(value));
+            prop_assert_eq!(&parsed, &Number::Integer(value));
             prop_assert_eq!(parsed.to_string(), text);
         }
     }

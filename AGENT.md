@@ -1296,6 +1296,31 @@ scanning are implemented for one-dimensional real-valued equations.
   `cargo clippy --workspace --all-targets -- -D warnings`, and
   `cargo test --workspace` before this phase is considered complete.
 
+
+### September 2026: Exact Numeric Contract - COMPLETE
+
+**Status**: Exact numeric contract implemented across lexer, parser, evaluator, CAS, and numerics.
+
+**Implementation**:
+
+- `Number` enum unified with `Integer(i64)`, `BigInt(BigInt)`, `Rational(BigRational)`, `Decimal(BigDecimal)`, and `Real(f64)`.
+- Explicit numeric contract: operations between exact types (`Integer`, `BigInt`, `Rational`) remain exact `Rational`/`BigInt`/`Integer`.
+- Decimal arithmetic is preserved when combining decimal numbers with integers or rationals.
+- Transcendental and real operations explicitly produce approximate `Real(f64)`.
+- Numeric literals parsed directly to exact representations (`NumericLiteral`).
+- Property-based tests via `proptest` verify commutativity, identity, round-tripping, and exact rational division.
+
+**Scope limits**:
+
+- Transcendental operations remain IEEE-754 approximations.
+- CAS strictly rejects non-exact numbers at symbolic boundaries.
+
+**Verification**:
+
+- Passed `cargo fmt --all -- --check`.
+- Passed `cargo clippy --workspace --all-targets -- -D warnings`.
+- Passed full workspace tests (unit tests, property tests, and doctests).
+
 ### What's Next
 
 **Completed in this session**:
