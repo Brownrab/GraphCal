@@ -1495,6 +1495,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "graphcalc-linear-algebra"
+version = "0.1.0"
+dependencies = [
+ "bigdecimal",
+ "graphcalc-core",
+ "graphcalc-numerics",
+ "num-bigint",
+ "num-rational",
+ "num-traits",
+ "proptest",
+ "serde",
+ "thiserror 2.0.18",
+]
+
+[[package]]
 name = "graphcalc-numerics"
 version = "0.1.0"
 dependencies = [

@@ -2,6 +2,7 @@
 members = [
     "crates/core",
     "crates/numerics",
+    "crates/linear-algebra",
     "crates/ast",
     "crates/lexer",
     "crates/parser",
@@ -32,6 +33,7 @@ proptest = "1.7"
 
 graphcalc-core = { path = "crates/core" }
 graphcalc-numerics = { path = "crates/numerics" }
+graphcalc-linear-algebra = { path = "crates/linear-algebra" }
 graphcalc-ast = { path = "crates/ast" }
 graphcalc-lexer = { path = "crates/lexer" }
 graphcalc-parser = { path = "crates/parser" }
