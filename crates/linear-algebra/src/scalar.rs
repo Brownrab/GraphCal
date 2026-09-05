@@ -72,11 +72,11 @@ impl Scalar for Number {
     }
 
     fn is_zero(&self) -> bool {
-        self.is_zero()
+        Number::is_zero(self)
     }
 
     fn is_one(&self) -> bool {
-        self.is_one()
+        Number::is_one(self)
     }
 
     fn add(&self, other: &Self) -> Result<Self, LinearAlgebraError> {
@@ -92,7 +92,7 @@ impl Scalar for Number {
     }
 
     fn div(&self, other: &Self) -> Result<Self, LinearAlgebraError> {
-        if other.is_zero() {
+        if Number::is_zero(other) {
             Err(LinearAlgebraError::Numeric("division by zero".to_owned()))
         } else {
             self.div_checked(other).map_err(Into::into)
@@ -116,7 +116,7 @@ impl Scalar for Number {
     }
 
     fn to_f64(&self) -> f64 {
-        self.to_f64()
+        Number::to_f64(self)
     }
 }
 
@@ -180,7 +180,7 @@ impl Scalar for f64 {
     }
 
     fn neg(&self) -> Result<Self, LinearAlgebraError> {
-        Ok(-self)
+        Ok(-(*self))
     }
 
     fn abs_f64(&self) -> f64 {
@@ -234,7 +234,7 @@ impl Scalar for BigRational {
     }
 
     fn div(&self, other: &Self) -> Result<Self, LinearAlgebraError> {
-        if other.is_zero() {
+        if num_traits::Zero::is_zero(other) {
             Err(LinearAlgebraError::Numeric("division by zero".to_owned()))
         } else {
             Ok((self / other).reduced())
@@ -246,7 +246,7 @@ impl Scalar for BigRational {
     }
 
     fn abs_f64(&self) -> f64 {
-        self.to_f64().unwrap_or(0.0).abs()
+        num_traits::ToPrimitive::to_f64(self).unwrap_or(0.0).abs()
     }
 
     fn from_i64(val: i64) -> Self {
@@ -259,6 +259,6 @@ impl Scalar for BigRational {
     }
 
     fn to_f64(&self) -> f64 {
-        self.to_f64().unwrap_or(0.0)
+        num_traits::ToPrimitive::to_f64(self).unwrap_or(0.0)
     }
 }

@@ -94,7 +94,7 @@ pub fn power_iteration(
         });
     }
     let n = matrix.rows();
-    let mut v = Vector::ones(n)?.normalize()?;
+    let mut v = Vector::<f64>::ones(n)?.normalize()?;
     let mut lambda = 0.0;
 
     for _ in 0..max_iter {

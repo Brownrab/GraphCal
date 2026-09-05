@@ -161,12 +161,3 @@ pub fn solve_matrix_system<T: Scalar>(
     Matrix::from_columns(&x_cols)
 }
 
-        nullspace_basis.push(Vector::from_vec_unchecked(basis_vec));
-    }
-
-    Ok(LinearSystemSolution::Infinite {
-        particular,
-        nullspace_basis,
-        free_variables: free_cols,
-    })
-}
