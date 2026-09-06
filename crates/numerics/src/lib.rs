@@ -6,6 +6,7 @@
 
 mod contract;
 mod literal;
+mod optimization;
 mod quadrature;
 mod root_finding;
 
@@ -21,15 +22,21 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 pub use literal::{LiteralParseError, NumericLiteral};
+pub use optimization::{
+    ExtremaKind, ExtremaScanOptions, ExtremaScanResult, Extremum, OptimizationError,
+    OptimizationGoal, OptimizationOptions, OptimizationResult, brent_minimize, find_all_extrema,
+    golden_section_search, gradient_descent_1d, newton_minimize, try_brent_minimize,
+    try_find_all_extrema, try_golden_section_search, try_gradient_descent_1d, try_newton_minimize,
+};
 pub use quadrature::{
     GaussLegendreOrder, QuadratureError, QuadratureOptions, QuadratureResult, adaptive_simpson,
-    gauss_legendre, simpson, trapezoid, try_adaptive_simpson, try_gauss_legendre, try_simpson,
-    try_trapezoid,
+    gauss_legendre, romberg, simpson, trapezoid, try_adaptive_simpson, try_gauss_legendre,
+    try_romberg, try_simpson, try_trapezoid,
 };
 pub use root_finding::{
-    RootFindingError, RootFindingOptions, RootResult, RootScanOptions, RootScanResult, bisection,
-    brent, find_all_roots, newton_raphson, secant, try_bisection, try_brent, try_find_all_roots,
-    try_newton_raphson, try_secant,
+    Discontinuity, DiscontinuityKind, RootFindingError, RootFindingOptions, RootResult,
+    RootScanOptions, RootScanResult, bisection, brent, find_all_roots, newton_raphson, secant,
+    try_bisection, try_brent, try_find_all_roots, try_newton_raphson, try_secant,
 };
 
 const INTEGER_EPSILON: f64 = 1e-10;

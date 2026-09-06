@@ -43,6 +43,7 @@ pub fn to_latex_vector<T: Display>(vector: &Vector<T>) -> String {
 }
 
 /// Formats a matrix as an aligned Unicode grid string.
+#[allow(clippy::needless_range_loop)]
 pub fn to_grid_string<T: Display>(matrix: &Matrix<T>) -> String {
     let rows = matrix.rows();
     let cols = matrix.cols();

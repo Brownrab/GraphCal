@@ -62,6 +62,27 @@ pub trait Scalar:
     }
 }
 
+fn simplify_number(n: Number) -> Number {
+    match n {
+        Number::Rational(r) if r.denom().is_one() => {
+            let numer = r.into_raw().0;
+            if let Some(val) = numer.to_i64() {
+                Number::Integer(val)
+            } else {
+                Number::BigInt(numer)
+            }
+        }
+        Number::BigInt(b) => {
+            if let Some(val) = b.to_i64() {
+                Number::Integer(val)
+            } else {
+                Number::BigInt(b)
+            }
+        }
+        other => other,
+    }
+}
+
 impl Scalar for Number {
     fn zero() -> Self {
         Self::Integer(0)
@@ -80,27 +101,35 @@ impl Scalar for Number {
     }
 
     fn add(&self, other: &Self) -> Result<Self, LinearAlgebraError> {
-        self.add_checked(other).map_err(Into::into)
+        self.add_checked(other)
+            .map(simplify_number)
+            .map_err(Into::into)
     }
 
     fn sub(&self, other: &Self) -> Result<Self, LinearAlgebraError> {
-        self.sub_checked(other).map_err(Into::into)
+        self.sub_checked(other)
+            .map(simplify_number)
+            .map_err(Into::into)
     }
 
     fn mul(&self, other: &Self) -> Result<Self, LinearAlgebraError> {
-        self.mul_checked(other).map_err(Into::into)
+        self.mul_checked(other)
+            .map(simplify_number)
+            .map_err(Into::into)
     }
 
     fn div(&self, other: &Self) -> Result<Self, LinearAlgebraError> {
         if Number::is_zero(other) {
             Err(LinearAlgebraError::Numeric("division by zero".to_owned()))
         } else {
-            self.div_checked(other).map_err(Into::into)
+            self.div_checked(other)
+                .map(simplify_number)
+                .map_err(Into::into)
         }
     }
 
     fn neg(&self) -> Result<Self, LinearAlgebraError> {
-        self.neg_checked().map_err(Into::into)
+        self.neg_checked().map(simplify_number).map_err(Into::into)
     }
 
     fn abs_f64(&self) -> f64 {
@@ -144,7 +173,9 @@ impl Scalar for f64 {
         if res.is_finite() {
             Ok(res)
         } else {
-            Err(LinearAlgebraError::Numeric("non-finite result in addition".to_owned()))
+            Err(LinearAlgebraError::Numeric(
+                "non-finite result in addition".to_owned(),
+            ))
         }
     }
 
@@ -153,7 +184,9 @@ impl Scalar for f64 {
         if res.is_finite() {
             Ok(res)
         } else {
-            Err(LinearAlgebraError::Numeric("non-finite result in subtraction".to_owned()))
+            Err(LinearAlgebraError::Numeric(
+                "non-finite result in subtraction".to_owned(),
+            ))
         }
     }
 
@@ -162,7 +195,9 @@ impl Scalar for f64 {
         if res.is_finite() {
             Ok(res)
         } else {
-            Err(LinearAlgebraError::Numeric("non-finite result in multiplication".to_owned()))
+            Err(LinearAlgebraError::Numeric(
+                "non-finite result in multiplication".to_owned(),
+            ))
         }
     }
 
@@ -174,7 +209,9 @@ impl Scalar for f64 {
             if res.is_finite() {
                 Ok(res)
             } else {
-                Err(LinearAlgebraError::Numeric("non-finite result in division".to_owned()))
+                Err(LinearAlgebraError::Numeric(
+                    "non-finite result in division".to_owned(),
+                ))
             }
         }
     }
@@ -254,8 +291,9 @@ impl Scalar for BigRational {
     }
 
     fn from_f64(val: f64) -> Result<Self, LinearAlgebraError> {
-        Self::from_float(val)
-            .ok_or_else(|| LinearAlgebraError::Numeric(format!("cannot convert `{val}` to rational")))
+        Self::from_float(val).ok_or_else(|| {
+            LinearAlgebraError::Numeric(format!("cannot convert `{val}` to rational"))
+        })
     }
 
     fn to_f64(&self) -> f64 {

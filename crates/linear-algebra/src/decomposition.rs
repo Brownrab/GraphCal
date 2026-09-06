@@ -85,15 +85,11 @@ impl<T: Scalar> LUDecomposition<T> {
             }
         }
 
-        Ok(Self {
-            l,
-            u,
-            p,
-            num_swaps,
-        })
+        Ok(Self { l, u, p, num_swaps })
     }
 
     /// Solves $Ax = b$ using forward and back substitution.
+    #[allow(clippy::needless_range_loop)]
     pub fn solve(&self, b: &Vector<T>) -> Result<Vector<T>, LinearAlgebraError> {
         let n = self.l.rows();
         if b.len() != n {
@@ -199,6 +195,7 @@ impl QRDecomposition {
     }
 
     /// Solves the linear system / least-squares problem $A x = b$ via $R x = Q^T b$.
+    #[allow(clippy::needless_range_loop)]
     pub fn solve(&self, b: &Vector<f64>) -> Result<Vector<f64>, LinearAlgebraError> {
         let qt = self.q.transpose();
         let qtb = qt.mul_vector(b)?;

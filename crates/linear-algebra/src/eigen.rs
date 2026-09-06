@@ -17,9 +17,7 @@ pub struct EigenPair<T> {
 }
 
 /// Computes all real eigenvalues and eigenvectors for a $2 \times 2$ matrix.
-pub fn eigen_2x2<T: Scalar>(
-    matrix: &Matrix<T>,
-) -> Result<Vec<EigenPair<f64>>, LinearAlgebraError> {
+pub fn eigen_2x2<T: Scalar>(matrix: &Matrix<T>) -> Result<Vec<EigenPair<f64>>, LinearAlgebraError> {
     if matrix.shape() != (2, 2) {
         return Err(LinearAlgebraError::NonSquareMatrix {
             rows: matrix.rows(),

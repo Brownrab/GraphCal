@@ -76,10 +76,9 @@ pub struct RootResult {
 
 /// Configuration for finding multiple real roots in a bounded interval.
 ///
-/// The interval is sampled uniformly. Every sign-changing subinterval is
+/// The interval is sampled on a uniform initial grid. Sign-changing subintervals are
 /// refined with Brent's method, while local extrema are checked for a possible
-/// repeated root. Increase [`Self::samples`] when roots are closely spaced or
-/// the function oscillates rapidly.
+/// repeated root. Adaptive subdivision can further refine high-variation intervals.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RootScanOptions {
     /// Number of uniformly spaced sample points, including both endpoints.
@@ -88,6 +87,10 @@ pub struct RootScanOptions {
     pub root_options: RootFindingOptions,
     /// Absolute distance below which two estimates represent the same root.
     pub dedup_tolerance: f64,
+    /// Maximum recursive subdivision depth for adaptive refinement.
+    pub max_subdivision_depth: usize,
+    /// Whether to adaptively subdivide subintervals with high variation or turning points.
+    pub adaptive: bool,
 }
 
 impl Default for RootScanOptions {
@@ -96,6 +99,8 @@ impl Default for RootScanOptions {
             samples: 1_024,
             root_options: RootFindingOptions::default(),
             dedup_tolerance: 1e-8,
+            max_subdivision_depth: 5,
+            adaptive: true,
         }
     }
 }
@@ -116,6 +121,26 @@ impl RootScanOptions {
     }
 }
 
+/// Classification of a detected function discontinuity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiscontinuityKind {
+    /// Vertical asymptote / pole (diverges to infinity with opposite signs).
+    Pole,
+    /// Jump / step discontinuity (finite jump without crossing through zero).
+    Jump,
+    /// Non-finite or undefined value (e.g. division by zero, NaN).
+    Undefined,
+}
+
+/// A detected discontinuity in a scanned interval.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Discontinuity {
+    /// Coordinate where the discontinuity occurs.
+    pub location: f64,
+    /// Classification of the discontinuity.
+    pub kind: DiscontinuityKind,
+}
+
 /// Result returned by a bounded multiple-root scan.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RootScanResult {
@@ -125,6 +150,8 @@ pub struct RootScanResult {
     pub samples: usize,
     /// Grid samples skipped because the function was undefined or non-finite.
     pub skipped_samples: usize,
+    /// Discontinuities detected during the scan.
+    pub discontinuities: Vec<Discontinuity>,
 }
 
 /// Failure reported by a root-finding operation.
@@ -811,6 +838,7 @@ where
     }
 
     let mut roots = Vec::new();
+    let mut discontinuities = Vec::new();
     let mut skipped_samples = 0;
     let mut previous_previous: Option<(f64, f64)> = None;
     let mut previous: Option<(f64, f64)> = None;
@@ -827,6 +855,14 @@ where
             Ok(Some(value)) => value,
             Ok(None) => {
                 skipped_samples += 1;
+                push_discontinuity(
+                    &mut discontinuities,
+                    Discontinuity {
+                        location: x,
+                        kind: DiscontinuityKind::Undefined,
+                    },
+                    options.dedup_tolerance,
+                );
                 previous_previous = None;
                 previous = None;
                 continue;
@@ -846,18 +882,41 @@ where
             );
         }
 
-        if let Some((previous_x, previous_value)) = previous
-            && previous_value.abs() > options.root_options.residual_tolerance
-            && value.abs() > options.root_options.residual_tolerance
-            && !have_same_sign(previous_value, value)
-        {
-            match try_brent(&mut function, previous_x, x, options.root_options) {
-                Ok(result) if result.residual.abs() <= options.root_options.residual_tolerance => {
-                    push_root(&mut roots, result, options);
-                }
-                Ok(_) | Err(RootFindingError::NonFiniteValue { .. }) => {}
-                Err(error @ RootFindingError::EvaluationFailed { .. }) => return Err(error),
-                Err(_) => {}
+        if let Some((previous_x, previous_value)) = previous {
+            if previous_value.abs() > options.root_options.residual_tolerance
+                && value.abs() > options.root_options.residual_tolerance
+                && !have_same_sign(previous_value, value)
+            {
+                refine_bracket(
+                    &mut function,
+                    previous_x,
+                    x,
+                    previous_value,
+                    value,
+                    options,
+                    &mut roots,
+                    &mut discontinuities,
+                )?;
+            }
+
+            if options.adaptive
+                && options.max_subdivision_depth > 0
+                && (have_same_sign(previous_value, value)
+                    || previous_value.abs() <= options.root_options.residual_tolerance
+                    || value.abs() <= options.root_options.residual_tolerance)
+            {
+                adaptive_scan_subinterval(
+                    &mut function,
+                    previous_x,
+                    previous_value,
+                    x,
+                    value,
+                    1,
+                    options,
+                    &mut roots,
+                    &mut discontinuities,
+                    &mut skipped_samples,
+                )?;
             }
         }
 
@@ -890,11 +949,185 @@ where
     }
 
     roots.sort_by(|left, right| left.root.total_cmp(&right.root));
+    discontinuities.sort_by(|left, right| left.location.total_cmp(&right.location));
     Ok(RootScanResult {
         roots,
         samples: options.samples,
         skipped_samples,
+        discontinuities,
     })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn refine_bracket<F, E>(
+    function: &mut F,
+    x0: f64,
+    x1: f64,
+    y0: f64,
+    y1: f64,
+    options: RootScanOptions,
+    roots: &mut Vec<RootResult>,
+    discontinuities: &mut Vec<Discontinuity>,
+) -> Result<(), RootFindingError>
+where
+    F: FnMut(f64) -> Result<f64, E>,
+    E: Display,
+{
+    match try_brent(function, x0, x1, options.root_options) {
+        Ok(result) if result.residual.abs() <= options.root_options.residual_tolerance => {
+            push_root(roots, result, options);
+        }
+        Ok(result) => {
+            let kind = if y0.abs() > 10.0 && y1.abs() > 10.0 {
+                DiscontinuityKind::Pole
+            } else {
+                DiscontinuityKind::Jump
+            };
+            push_discontinuity(
+                discontinuities,
+                Discontinuity {
+                    location: result.root,
+                    kind,
+                },
+                options.dedup_tolerance,
+            );
+        }
+        Err(RootFindingError::NonFiniteValue { x, .. }) => {
+            push_discontinuity(
+                discontinuities,
+                Discontinuity {
+                    location: x,
+                    kind: DiscontinuityKind::Pole,
+                },
+                options.dedup_tolerance,
+            );
+        }
+        Err(error @ RootFindingError::EvaluationFailed { .. }) => return Err(error),
+        Err(_) => {
+            let kind = if y0.abs() > 10.0 && y1.abs() > 10.0 {
+                DiscontinuityKind::Pole
+            } else {
+                DiscontinuityKind::Jump
+            };
+            push_discontinuity(
+                discontinuities,
+                Discontinuity {
+                    location: 0.5 * (x0 + x1),
+                    kind,
+                },
+                options.dedup_tolerance,
+            );
+        }
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn adaptive_scan_subinterval<F, E>(
+    function: &mut F,
+    x0: f64,
+    y0: f64,
+    x1: f64,
+    y1: f64,
+    depth: usize,
+    options: RootScanOptions,
+    roots: &mut Vec<RootResult>,
+    discontinuities: &mut Vec<Discontinuity>,
+    skipped_samples: &mut usize,
+) -> Result<(), RootFindingError>
+where
+    F: FnMut(f64) -> Result<f64, E>,
+    E: Display,
+{
+    if depth >= options.max_subdivision_depth || (x1 - x0).abs() <= options.dedup_tolerance {
+        return Ok(());
+    }
+
+    let xm = 0.5 * (x0 + x1);
+    let ym = match evaluate_scan(function, xm)? {
+        Some(val) => val,
+        None => {
+            *skipped_samples += 1;
+            push_discontinuity(
+                discontinuities,
+                Discontinuity {
+                    location: xm,
+                    kind: DiscontinuityKind::Undefined,
+                },
+                options.dedup_tolerance,
+            );
+            return Ok(());
+        }
+    };
+
+    if ym.abs() <= options.root_options.residual_tolerance {
+        push_root(
+            roots,
+            RootResult {
+                root: xm,
+                residual: ym,
+                iterations: 0,
+            },
+            options,
+        );
+    }
+
+    // Left half
+    if !have_same_sign(y0, ym)
+        && y0.abs() > options.root_options.residual_tolerance
+        && ym.abs() > options.root_options.residual_tolerance
+    {
+        refine_bracket(function, x0, xm, y0, ym, options, roots, discontinuities)?;
+    } else {
+        adaptive_scan_subinterval(
+            function,
+            x0,
+            y0,
+            xm,
+            ym,
+            depth + 1,
+            options,
+            roots,
+            discontinuities,
+            skipped_samples,
+        )?;
+    }
+
+    // Right half
+    if !have_same_sign(ym, y1)
+        && ym.abs() > options.root_options.residual_tolerance
+        && y1.abs() > options.root_options.residual_tolerance
+    {
+        refine_bracket(function, xm, x1, ym, y1, options, roots, discontinuities)?;
+    } else {
+        adaptive_scan_subinterval(
+            function,
+            xm,
+            ym,
+            x1,
+            y1,
+            depth + 1,
+            options,
+            roots,
+            discontinuities,
+            skipped_samples,
+        )?;
+    }
+
+    Ok(())
+}
+
+fn push_discontinuity(
+    discontinuities: &mut Vec<Discontinuity>,
+    candidate: Discontinuity,
+    tolerance: f64,
+) {
+    if !discontinuities
+        .iter()
+        .any(|d| (d.location - candidate.location).abs() <= tolerance)
+    {
+        discontinuities.push(candidate);
+    }
 }
 
 fn evaluate_scan<F, E>(function: &mut F, x: f64) -> Result<Option<f64>, RootFindingError>
@@ -1213,5 +1446,52 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn root_scan_classifies_poles_and_jumps() {
+        let result = find_all_roots(
+            |x| 1.0 / (x - 0.5),
+            -1.0,
+            1.0,
+            RootScanOptions {
+                samples: 50,
+                ..RootScanOptions::default()
+            },
+        )
+        .unwrap();
+
+        assert!(result.roots.is_empty());
+        assert!(!result.discontinuities.is_empty());
+        assert!(
+            result
+                .discontinuities
+                .iter()
+                .any(|d| (d.location - 0.5).abs() < 0.1 && d.kind == DiscontinuityKind::Pole)
+        );
+    }
+
+    #[test]
+    fn root_scan_adaptive_subdivision_finds_degree_5_polynomial_roots() {
+        // Degree 5 polynomial: (x + 2)(x - 0.5)(x - 1)(x - 1.05)(x - 3) = 0
+        let poly = |x: f64| (x + 2.0) * (x - 0.5) * (x - 1.0) * (x - 1.05) * (x - 3.0);
+        let result = find_all_roots(
+            poly,
+            -3.0,
+            4.0,
+            RootScanOptions {
+                samples: 50,
+                adaptive: true,
+                max_subdivision_depth: 6,
+                ..RootScanOptions::default()
+            },
+        )
+        .unwrap();
+
+        assert_eq!(result.roots.len(), 5);
+        let expected = [-2.0, 0.5, 1.0, 1.05, 3.0];
+        for (root, exp) in result.roots.iter().zip(expected) {
+            assert!((root.root - exp).abs() < 1e-6);
+        }
     }
 }

@@ -22,7 +22,9 @@ impl<T> Vector<T> {
     /// Returns `LinearAlgebraError::Empty` if data is empty.
     pub fn new(data: Vec<T>) -> Result<Self, LinearAlgebraError> {
         if data.is_empty() {
-            Err(LinearAlgebraError::Empty("vector cannot be empty".to_owned()))
+            Err(LinearAlgebraError::Empty(
+                "vector cannot be empty".to_owned(),
+            ))
         } else {
             Ok(Self { data })
         }
@@ -112,12 +114,18 @@ impl<T> Vector<T> {
         let mut data = Vec::with_capacity(self.data.len());
         for item in &self.data {
             data.push(f(item)?);
+        }
+        Ok(Vector { data })
+    }
+}
 
 impl<T: Scalar> Vector<T> {
     /// Creates a vector filled with zeros.
     pub fn zeros(len: usize) -> Result<Self, LinearAlgebraError> {
         if len == 0 {
-            return Err(LinearAlgebraError::Empty("vector length must be >= 1".to_owned()));
+            return Err(LinearAlgebraError::Empty(
+                "vector length must be >= 1".to_owned(),
+            ));
         }
         Ok(Self {
             data: vec![T::zero(); len],
@@ -127,7 +135,9 @@ impl<T: Scalar> Vector<T> {
     /// Creates a vector filled with ones.
     pub fn ones(len: usize) -> Result<Self, LinearAlgebraError> {
         if len == 0 {
-            return Err(LinearAlgebraError::Empty("vector length must be >= 1".to_owned()));
+            return Err(LinearAlgebraError::Empty(
+                "vector length must be >= 1".to_owned(),
+            ));
         }
         Ok(Self {
             data: vec![T::one(); len],
@@ -137,7 +147,9 @@ impl<T: Scalar> Vector<T> {
     /// Creates a vector by evaluating a generator function for each index.
     pub fn from_fn(len: usize, mut f: impl FnMut(usize) -> T) -> Result<Self, LinearAlgebraError> {
         if len == 0 {
-            return Err(LinearAlgebraError::Empty("vector length must be >= 1".to_owned()));
+            return Err(LinearAlgebraError::Empty(
+                "vector length must be >= 1".to_owned(),
+            ));
         }
         let data = (0..len).map(&mut f).collect();
         Ok(Self { data })
@@ -201,21 +213,11 @@ impl<T: Scalar> Vector<T> {
         self.data.iter().map(Scalar::abs_f64).sum()
     }
 
-    /// Computes the Infinity ($L_\\infty$) norm as `f64`.
+    /// Computes the Infinity ($L_\infty$) norm as `f64`.
     pub fn norm_inf(&self) -> f64 {
-        self.data
-            .iter()
-            .map(Scalar::abs_f64)
-            .fold(0.0, f64::max)
+        self.data.iter().map(Scalar::abs_f64).fold(0.0, f64::max)
     }
-}
 
-        }
-        Ok(Vector { data })
-    }
-}
-
-impl<T: Scalar> Vector<T> {
     /// Normalizes the vector into a unit vector of `f64`s.
     pub fn normalize(&self) -> Result<Vector<f64>, LinearAlgebraError> {
         let norm = self.norm_l2()?;
@@ -312,4 +314,3 @@ impl<T: fmt::Display> fmt::Display for Vector<T> {
         write!(f, "]")
     }
 }
-

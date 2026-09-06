@@ -97,9 +97,24 @@ mod tests {
         // [ -3 -1 2 | -11 ]
         // [ -2 1 2 | -3 ]
         let a = Matrix::from_2d(&[
-            vec![Number::from_i64(2), Number::from_i64(1), Number::from_i64(-1), Number::from_i64(8)],
-            vec![Number::from_i64(-3), Number::from_i64(-1), Number::from_i64(2), Number::from_i64(-11)],
-            vec![Number::from_i64(-2), Number::from_i64(1), Number::from_i64(2), Number::from_i64(-3)],
+            vec![
+                Number::from_i64(2),
+                Number::from_i64(1),
+                Number::from_i64(-1),
+                Number::from_i64(8),
+            ],
+            vec![
+                Number::from_i64(-3),
+                Number::from_i64(-1),
+                Number::from_i64(2),
+                Number::from_i64(-11),
+            ],
+            vec![
+                Number::from_i64(-2),
+                Number::from_i64(1),
+                Number::from_i64(2),
+                Number::from_i64(-3),
+            ],
         ])
         .unwrap();
 
@@ -116,9 +131,21 @@ mod tests {
     #[test]
     fn determinant_exact_rational() {
         let a = Matrix::from_2d(&[
-            vec![Number::from_i64(6), Number::from_i64(1), Number::from_i64(1)],
-            vec![Number::from_i64(4), Number::from_i64(-2), Number::from_i64(5)],
-            vec![Number::from_i64(2), Number::from_i64(8), Number::from_i64(7)],
+            vec![
+                Number::from_i64(6),
+                Number::from_i64(1),
+                Number::from_i64(1),
+            ],
+            vec![
+                Number::from_i64(4),
+                Number::from_i64(-2),
+                Number::from_i64(5),
+            ],
+            vec![
+                Number::from_i64(2),
+                Number::from_i64(8),
+                Number::from_i64(7),
+            ],
         ])
         .unwrap();
 
@@ -143,9 +170,21 @@ mod tests {
     #[test]
     fn linear_system_unique_solve() {
         let a = Matrix::from_2d(&[
-            vec![Number::from_i64(1), Number::from_i64(1), Number::from_i64(1)],
-            vec![Number::from_i64(0), Number::from_i64(2), Number::from_i64(5)],
-            vec![Number::from_i64(2), Number::from_i64(5), Number::from_i64(-1)],
+            vec![
+                Number::from_i64(1),
+                Number::from_i64(1),
+                Number::from_i64(1),
+            ],
+            vec![
+                Number::from_i64(0),
+                Number::from_i64(2),
+                Number::from_i64(5),
+            ],
+            vec![
+                Number::from_i64(2),
+                Number::from_i64(5),
+                Number::from_i64(-1),
+            ],
         ])
         .unwrap();
 
@@ -183,8 +222,16 @@ mod tests {
     #[test]
     fn linear_system_infinite_solutions() {
         let a = Matrix::from_2d(&[
-            vec![Number::from_i64(1), Number::from_i64(1), Number::from_i64(1)],
-            vec![Number::from_i64(2), Number::from_i64(2), Number::from_i64(2)],
+            vec![
+                Number::from_i64(1),
+                Number::from_i64(1),
+                Number::from_i64(1),
+            ],
+            vec![
+                Number::from_i64(2),
+                Number::from_i64(2),
+                Number::from_i64(2),
+            ],
         ])
         .unwrap();
 

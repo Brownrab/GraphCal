@@ -517,6 +517,118 @@ where
 }
 
 // -----------------------------------------------------------------------------
+// Romberg Quadrature
+// -----------------------------------------------------------------------------
+
+/// Approximates the definite integral using Romberg's method with Richardson extrapolation.
+///
+/// Romberg integration combines successive step halving on the trapezoidal rule with
+/// polynomial Richardson extrapolation to achieve high-order accuracy.
+///
+/// # Examples
+///
+/// ```
+/// use graphcalc_numerics::{QuadratureOptions, romberg};
+///
+/// let result = romberg(|x| x.exp(), 0.0, 1.0, QuadratureOptions::default()).unwrap();
+/// assert!((result.value - (std::f64::consts::E - 1.0)).abs() < 1e-9);
+/// ```
+pub fn romberg<F>(
+    function: F,
+    a: f64,
+    b: f64,
+    options: QuadratureOptions,
+) -> Result<QuadratureResult, QuadratureError>
+where
+    F: FnMut(f64) -> f64,
+{
+    let mut function = function;
+    try_romberg(
+        |x| Ok::<f64, std::convert::Infallible>(function(x)),
+        a,
+        b,
+        options,
+    )
+}
+
+/// Fallible variant of [`romberg`].
+pub fn try_romberg<F, E>(
+    mut function: F,
+    a: f64,
+    b: f64,
+    options: QuadratureOptions,
+) -> Result<QuadratureResult, QuadratureError>
+where
+    F: FnMut(f64) -> Result<f64, E>,
+    E: Display,
+{
+    validate_interval(a, b)?;
+    options.validate()?;
+
+    if (a - b).abs() < f64::EPSILON {
+        return Ok(QuadratureResult {
+            value: 0.0,
+            estimated_error: 0.0,
+            evaluations: 0,
+            subdivisions: 0,
+        });
+    }
+
+    let (left, right, sign) = if a < b { (a, b, 1.0) } else { (b, a, -1.0) };
+    let max_k = options.max_depth.clamp(2, 16);
+
+    let mut r = vec![vec![0.0; max_k + 1]; max_k + 1];
+    let mut evaluations = 2;
+
+    let fa = eval_finite(&mut function, left)?;
+    let fb = eval_finite(&mut function, right)?;
+    r[0][0] = 0.5 * (right - left) * (fa + fb);
+
+    let mut last_error = f64::INFINITY;
+
+    for k in 1..=max_k {
+        let n_steps = 1usize << (k - 1);
+        let h = (right - left) / (1usize << k) as f64;
+
+        let mut midpoint_sum = 0.0;
+        for i in 1..=n_steps {
+            let x = left + (2 * i - 1) as f64 * h;
+            midpoint_sum += eval_finite(&mut function, x)?;
+            evaluations += 1;
+        }
+
+        r[k][0] = 0.5 * r[k - 1][0] + h * midpoint_sum;
+
+        let mut four_j = 1.0;
+        for j in 1..=k {
+            four_j *= 4.0;
+            r[k][j] = (four_j * r[k][j - 1] - r[k - 1][j - 1]) / (four_j - 1.0);
+        }
+
+        let current_val = r[k][k];
+        let error_estimate = (current_val - r[k - 1][k - 1]).abs();
+        last_error = error_estimate;
+
+        let tol = options.abs_tolerance + options.rel_tolerance * current_val.abs();
+        if error_estimate <= tol && k >= 2 {
+            return Ok(QuadratureResult {
+                value: sign * current_val,
+                estimated_error: error_estimate,
+                evaluations,
+                subdivisions: k,
+            });
+        }
+    }
+
+    Ok(QuadratureResult {
+        value: sign * r[max_k][max_k],
+        estimated_error: last_error,
+        evaluations,
+        subdivisions: max_k,
+    })
+}
+
+// -----------------------------------------------------------------------------
 // Helpers & Validation
 // -----------------------------------------------------------------------------
 
@@ -735,5 +847,12 @@ mod tests {
         // \int_0^1 x dx = 0.5
         let result = trapezoid(|x| x, 0.0, 1.0, 10).unwrap();
         assert!((result - 0.5).abs() < 1e-12);
+    }
+
+    #[test]
+    fn romberg_exponential_convergence() {
+        // \int_0^1 e^x dx = e - 1
+        let result = romberg(|x| x.exp(), 0.0, 1.0, QuadratureOptions::default()).unwrap();
+        assert!((result.value - (std::f64::consts::E - 1.0)).abs() < 1e-10);
     }
 }

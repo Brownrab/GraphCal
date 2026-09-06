@@ -113,7 +113,9 @@ pub fn nullspace<T: Scalar>(matrix: &Matrix<T>) -> Result<Vec<Vector<T>>, Linear
         LinearSystemSolution::Infinite {
             nullspace_basis, ..
         } => Ok(nullspace_basis),
-        LinearSystemSolution::Inconsistent => unreachable!("homogeneous system is always consistent"),
+        LinearSystemSolution::Inconsistent => {
+            unreachable!("homogeneous system is always consistent")
+        }
     }
 }
 
@@ -160,4 +162,3 @@ pub fn solve_matrix_system<T: Scalar>(
     }
     Matrix::from_columns(&x_cols)
 }
-
