@@ -1258,9 +1258,12 @@ scanning are implemented for one-dimensional real-valued equations.
 - `RootFindingOptions` controls absolute, relative, residual, derivative, and
   iteration tolerances.
 - `RootResult` reports the estimate, signed residual, and iteration count.
-- `RootScanOptions` controls bounded scan density, refinement options, and
-  root deduplication. `RootScanResult` returns distinct roots in ascending
-  order and reports skipped undefined grid samples.
+- `RootScanOptions` controls bounded scan density, refinement options,
+  adaptive subdivision depth, and root deduplication. `RootScanResult` returns
+  distinct roots in ascending order and separately reports detected poles,
+  jumps, and undefined regions as discontinuities. Adaptive subdivision also
+  examines same-sign and exact-root-adjacent intervals, improving coverage for
+  closely spaced and even-multiplicity roots.
 - `RootFindingError` reports invalid inputs, evaluation failures, non-finite
   values, zero derivatives, secant denominator failures, unbracketed
   intervals, and non-convergence.
@@ -1284,6 +1287,38 @@ scanning are implemented for one-dimensional real-valued equations.
   Brent and checks local quadratic candidates for repeated roots, but cannot
   prove that every root of an arbitrary oscillatory or discontinuous function
   was found.
+
+### August 2026: Numerical Optimization and Quadrature - COMPLETE
+
+**Status**: Reusable one-dimensional optimization and numerical quadrature
+APIs are publicly exported by `graphcalc-numerics`.
+
+**Implementation**:
+
+- `crates/numerics/src/optimization.rs` provides golden-section search,
+  Brent optimization, Newton minimization, one-dimensional gradient descent,
+  and bounded local-extrema scanning. Each algorithm supports minimization or
+  maximization through `OptimizationGoal` and has a fallible `try_*` variant
+  for callbacks that can return errors.
+- `OptimizationOptions` configures coordinate tolerance, function tolerance,
+  and iteration limits. `ExtremaScanOptions` controls scan density and
+  deduplication; `ExtremaScanResult` returns ordered extrema.
+- `crates/numerics/src/quadrature.rs` provides composite trapezoid, Simpson,
+  adaptive Simpson, Gauss-Legendre, and Romberg integration. `romberg` and
+  `try_romberg` use extrapolated trapezoid estimates and return a
+  `QuadratureResult` with the estimated error and evaluation count.
+- `QuadratureOptions` validates finite tolerances and bounds adaptive work by
+  recursion depth and function-evaluation limits.
+
+**Engineering constraints**:
+
+- Every numerical routine validates finite inputs, tolerances, callback output,
+  and convergence before reporting success.
+- Bounded scans are heuristic: high oscillation, flat extrema, or tightly
+  clustered roots can require more initial samples or a higher adaptive depth.
+- Prefer the `try_*` APIs whenever function evaluation itself can fail; do not
+  erase domain or evaluator failures into a numerical result.
+
 - Exact symbolic solving for degree 5+ polynomials, numerical integration,
   and optimization remain future work.
 

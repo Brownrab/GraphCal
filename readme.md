@@ -84,6 +84,74 @@ factorial gcd lcm floor ceil round
 min max pow random
 ```
 
+## Numerical Library
+
+The `graphcalc-numerics` crate exposes reusable `f64` numerical routines. All
+methods return a `Result` and reject invalid options or non-finite evaluations.
+Use a `try_*` variant when the callback itself can fail and its error should be
+preserved.
+
+```rust
+use graphcalc_numerics::{
+    brent_minimize, find_all_roots, romberg, OptimizationOptions,
+    QuadratureOptions, RootScanOptions,
+};
+
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
+let area = romberg(|x| x.sin(), 0.0, std::f64::consts::PI, QuadratureOptions::default())?;
+assert!((area.value - 2.0).abs() < 1e-9);
+
+let minimum = brent_minimize(
+    |x| (x - 2.0).powi(2),
+    -1.0,
+    5.0,
+    OptimizationOptions::default(),
+)?;
+assert!((minimum.location - 2.0).abs() < 1e-8);
+
+let roots = find_all_roots(
+    |x| (x - 1.0) * (x - 2.0),
+    0.0,
+    3.0,
+    RootScanOptions::default(),
+)?;
+assert_eq!(roots.roots.len(), 2);
+# Ok(())
+# }
+```
+
+### Optimization
+
+- `golden_section_search` and `brent_minimize` locate a bounded minimum or
+  maximum selected with `OptimizationGoal`.
+- `newton_minimize` uses supplied first and second derivatives; `gradient_descent_1d`
+  uses a supplied first derivative.
+- `find_all_extrema` scans a bounded interval for local extrema.
+- Configure single searches with `OptimizationOptions` and bounded scans with
+  `ExtremaScanOptions`. Results report the coordinate, function value, and
+  iteration/evaluation metadata as appropriate.
+
+### Numerical Integration
+
+- `trapezoid` and `simpson` provide composite fixed-panel integration.
+- `adaptive_simpson`, `gauss_legendre`, and `romberg` provide adaptive or
+  extrapolated integration. `romberg` successively refines trapezoid estimates
+  and uses Richardson extrapolation.
+- Use `QuadratureOptions` to select error tolerances and work limits. A
+  `QuadratureResult` includes the value, estimated error, and evaluation count.
+
+### Root Finding and Scanning
+
+- `newton_raphson`, `secant`, `bisection`, and `brent` solve individual scalar
+  equations. Bracketing algorithms require a continuous sign-changing interval.
+- `find_all_roots` scans a finite interval using `RootScanOptions`. Its adaptive
+  subdivision also explores same-sign and exact-root-adjacent intervals, which
+  helps find close roots and roots with even multiplicity.
+- `RootScanResult` keeps roots distinct and ordered, and reports detected
+  `Pole`, `Jump`, and `Undefined` discontinuities separately. Scanning remains
+  heuristic, so increase `samples` or `max_subdivision_depth` for highly
+  oscillatory functions.
+
 ## GUI Usage
 
 Start:
@@ -117,7 +185,7 @@ exp(-x^2)
 Current GUI limitation:
 
 - CAS integration is available in the sidebar, but remains limited to the symbolic subset described below.
-- All-roots search is bounded and sample-based; closely spaced roots, rapidly oscillating functions, and discontinuities may require a denser scan or manual intervals.
+- All-roots search is bounded and sample-based. Adaptive subdivision improves detection of closely spaced and even-multiplicity roots, but rapidly oscillating functions may still require a denser scan or a higher subdivision depth. Detected poles, jumps, and undefined regions are reported separately rather than treated as roots.
 - Geometry currently provides operation-based construction and visualization; persistent geometry scenes and drag-to-create tools are not implemented yet.
 
 ## CLI Usage
